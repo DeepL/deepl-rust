@@ -1,6 +1,11 @@
+use std::fmt;
+use std::sync::Arc;
+
 use serde::Serialize;
 
-use crate::error::{map_status, Error};
+use crate::auth::AuthKey;
+use crate::error::Error;
+use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{Formality, TextResult, TranslateResponse};
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
@@ -12,7 +17,18 @@ const PRO_API_URL: &str = "https://api.deepl.com";
 pub struct DeepL {
     http: reqwest::Client,
     base_url: String,
-    auth_key: String,
+    auth_key: AuthKey,
+    sleeper: Arc<dyn Sleeper>,
+    policy: RetryPolicy,
+}
+
+impl fmt::Debug for DeepL {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeepL")
+            .field("base_url", &self.base_url)
+            .field("auth_key", &self.auth_key)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DeepL {
@@ -22,8 +38,8 @@ impl DeepL {
         Self::builder(auth_key).build()
     }
 
-    /// Start a [`DeepLBuilder`] for finer control (e.g. overriding the base
-    /// URL against a mock server).
+    /// Start a [`DeepLBuilder`] for finer control (base URL override, custom
+    /// [`Sleeper`]).
     pub fn builder(auth_key: impl Into<String>) -> DeepLBuilder {
         DeepLBuilder::new(auth_key)
     }
@@ -49,21 +65,19 @@ impl DeepL {
             formality: None,
         };
 
-        let resp = self
-            .http
-            .post(format!("{}/v2/translate", self.base_url))
-            .header("Authorization", format!("DeepL-Auth-Key {}", self.auth_key))
-            .json(&req)
-            .send()
-            .await?;
+        let url = format!("{}/v2/translate", self.base_url);
+        let auth = self.auth_key.header_value();
 
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(map_status(status.as_u16(), body));
-        }
+        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
+            self.http
+                .post(url.as_str())
+                .header("Authorization", auth.as_str())
+                .json(&req)
+                .send()
+        })
+        .await?;
 
-        let body: TranslateResponse = resp.json().await?;
+        let body: TranslateResponse = resp.json().await.map_err(Error::network)?;
         Ok(body.translations)
     }
 }
@@ -82,6 +96,7 @@ struct TranslateRequest {
 pub struct DeepLBuilder {
     auth_key: String,
     base_url: Option<String>,
+    sleeper: Option<Arc<dyn Sleeper>>,
 }
 
 impl DeepLBuilder {
@@ -89,6 +104,7 @@ impl DeepLBuilder {
         Self {
             auth_key: auth_key.into(),
             base_url: None,
+            sleeper: None,
         }
     }
 
@@ -98,10 +114,18 @@ impl DeepLBuilder {
         self
     }
 
+    /// Inject a custom [`Sleeper`] for retry backoff (default: [`TokioSleeper`]).
+    /// Tests use this to assert backoff deterministically.
+    pub fn sleeper(mut self, sleeper: Arc<dyn Sleeper>) -> Self {
+        self.sleeper = Some(sleeper);
+        self
+    }
+
     /// Finalize the client, resolving the base URL if one was not set.
     pub fn build(self) -> DeepL {
+        let auth_key = AuthKey::new(self.auth_key);
         let base_url = self.base_url.unwrap_or_else(|| {
-            if is_free_key(&self.auth_key) {
+            if auth_key.is_free() {
                 FREE_API_URL
             } else {
                 PRO_API_URL
@@ -112,14 +136,11 @@ impl DeepLBuilder {
         DeepL {
             http: reqwest::Client::new(),
             base_url,
-            auth_key: self.auth_key,
+            auth_key,
+            sleeper: self.sleeper.unwrap_or_else(|| Arc::new(TokioSleeper)),
+            policy: RetryPolicy::default(),
         }
     }
-}
-
-/// DeepL free API keys carry a `:fx` suffix.
-fn is_free_key(key: &str) -> bool {
-    key.trim_end().ends_with(":fx")
 }
 
 #[cfg(test)]
@@ -127,8 +148,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn free_keys_resolve_to_the_free_endpoint() {
-        assert!(is_free_key("abc-123:fx"));
-        assert!(!is_free_key("abc-123"));
+    fn debug_redacts_the_auth_key() {
+        let client = DeepL::builder("super-secret:fx")
+            .server_url("http://localhost")
+            .build();
+        let dbg = format!("{client:?}");
+        assert!(dbg.contains("<redacted>"));
+        assert!(!dbg.contains("super-secret"));
     }
 }

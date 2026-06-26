@@ -15,12 +15,15 @@
 //! ```
 #![warn(missing_docs)]
 
+mod auth;
 mod client;
 mod error;
+mod retry;
 mod types;
 
 pub use client::{DeepL, DeepLBuilder};
 pub use error::Error;
+pub use retry::{Sleeper, TokioSleeper};
 pub use types::{Formality, TextResult};
 
 /// Convenience result alias used throughout the crate.

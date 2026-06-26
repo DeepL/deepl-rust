@@ -13,5 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the `:fx` key suffix, and `translate_text`.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
+- Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
+  429/5xx/network with full-jitter exponential backoff, honoring `Retry-After`
+  (delay-seconds or HTTP-date); 403/456 are terminal.
 - Test suite: unit coverage for key detection, `wiremock` integration tests
-  (round-trip + auth failure), and an env-gated live integration test.
+  (round-trip + auth failure), retry tests (Retry-After honored, give-up after
+  max attempts, terminal 403, full-jitter bounds), and an env-gated live test.
+
+### Security
+
+- Auth key wrapped in a redacting type — never appears in `Debug`/`Display` or
+  error output, even if an enclosing type derives `Debug`.
