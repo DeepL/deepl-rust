@@ -18,6 +18,43 @@ pub enum Formality {
     PreferLess,
 }
 
+/// Which DeepL translation model to use (the `model_type` option), and — in
+/// [`TextResult::model_type_used`] — which one served a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelType {
+    /// Always use the higher-quality model, even at higher latency.
+    QualityOptimized,
+    /// Prefer the higher-quality model, falling back when unavailable.
+    PreferQualityOptimized,
+    /// Use the lower-latency model.
+    LatencyOptimized,
+}
+
+/// How the translation engine splits input into sentences (`split_sentences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum SplitSentences {
+    /// No splitting; the whole input is treated as one sentence (`"0"`).
+    #[serde(rename = "0")]
+    Off,
+    /// Split on punctuation and newlines — the default (`"1"`).
+    #[serde(rename = "1")]
+    All,
+    /// Split on punctuation only, ignoring newlines (`"nonewlines"`).
+    #[serde(rename = "nonewlines")]
+    NoNewlines,
+}
+
+/// Which markup the engine should handle (the `tag_handling` option).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagHandling {
+    /// Treat the input as XML.
+    Xml,
+    /// Treat the input as HTML.
+    Html,
+}
+
 /// A single translated text result.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TextResult {
@@ -26,6 +63,18 @@ pub struct TextResult {
     /// The source language DeepL detected for the input.
     #[serde(rename = "detected_source_language")]
     pub detected_source_lang: String,
+    /// Characters billed for this translation. Present only when the request
+    /// set `show_billed_characters`.
+    #[serde(default)]
+    pub billed_characters: Option<u64>,
+    /// Which model produced the translation. Present only when the request set
+    /// `model_type`.
+    #[serde(default)]
+    pub model_type_used: Option<ModelType>,
+    /// The tag-handling algorithm version used. Present only when the request
+    /// set `tag_handling`.
+    #[serde(default)]
+    pub tag_handling_version: Option<String>,
 }
 
 /// Envelope returned by `POST /v2/translate`.

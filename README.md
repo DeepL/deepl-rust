@@ -92,7 +92,7 @@ The target scope matches the official SDKs.
 | Capability | Status |
 |---|---|
 | Translate text (basic) | ✅ implemented |
-| Translate text — full options (formality, glossary, context, model, tags) | 🚧 planned |
+| Translate text — full options (formality, glossary, context, model, tags) | ✅ implemented |
 | List languages / usage | ✅ implemented |
 | Document translation | 🚧 planned |
 | Glossaries (v3 multilingual) | 🚧 planned |

@@ -8,8 +8,8 @@ use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{
-    Formality, GlossaryLanguagePair, GlossaryLanguagePairs, Language, TextResult,
-    TranslateResponse, Usage,
+    Formality, GlossaryLanguagePair, GlossaryLanguagePairs, Language, ModelType, SplitSentences,
+    TagHandling, TextResult, TranslateResponse, Usage,
 };
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
@@ -73,7 +73,19 @@ impl DeepL {
                 text: texts.into_iter().map(Into::into).collect(),
                 target_lang: target_lang.into(),
                 source_lang: None,
+                context: None,
                 formality: None,
+                model_type: None,
+                split_sentences: None,
+                preserve_formatting: None,
+                outline_detection: None,
+                glossary_id: None,
+                style_id: None,
+                tag_handling: None,
+                splitting_tags: Vec::new(),
+                non_splitting_tags: Vec::new(),
+                ignore_tags: Vec::new(),
+                show_billed_characters: None,
             },
         }
     }
@@ -148,6 +160,92 @@ impl TranslateText<'_> {
         self
     }
 
+    /// Provide context that influences the translation but is not itself
+    /// translated or billed.
+    pub fn context(mut self, context: impl Into<String>) -> Self {
+        self.req.context = Some(context.into());
+        self
+    }
+
+    /// Select the translation model.
+    pub fn model_type(mut self, model_type: ModelType) -> Self {
+        self.req.model_type = Some(model_type);
+        self
+    }
+
+    /// Control how the input is split into sentences.
+    pub fn split_sentences(mut self, split: SplitSentences) -> Self {
+        self.req.split_sentences = Some(split);
+        self
+    }
+
+    /// Preserve the source formatting instead of letting the engine correct it.
+    pub fn preserve_formatting(mut self, preserve: bool) -> Self {
+        self.req.preserve_formatting = Some(preserve);
+        self
+    }
+
+    /// Toggle automatic XML outline detection (only meaningful with
+    /// `tag_handling = xml`; defaults to `true` server-side).
+    pub fn outline_detection(mut self, detect: bool) -> Self {
+        self.req.outline_detection = Some(detect);
+        self
+    }
+
+    /// Use a glossary. Requires [`source_lang`](Self::source_lang) to be set.
+    pub fn glossary_id(mut self, id: impl Into<String>) -> Self {
+        self.req.glossary_id = Some(id.into());
+        self
+    }
+
+    /// Apply a style rule list (the `style_id` parameter).
+    pub fn style_id(mut self, id: impl Into<String>) -> Self {
+        self.req.style_id = Some(id.into());
+        self
+    }
+
+    /// Enable tag handling for XML or HTML input.
+    pub fn tag_handling(mut self, tag_handling: TagHandling) -> Self {
+        self.req.tag_handling = Some(tag_handling);
+        self
+    }
+
+    /// XML tags that should always cause sentence splits.
+    pub fn splitting_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.req.splitting_tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// XML tags that should never cause sentence splits.
+    pub fn non_splitting_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.req.non_splitting_tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// XML tags marking text that should not be translated.
+    pub fn ignore_tags<I, S>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.req.ignore_tags = tags.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Request `billed_characters` in each [`TextResult`].
+    pub fn show_billed_characters(mut self, show: bool) -> Self {
+        self.req.show_billed_characters = Some(show);
+        self
+    }
+
     /// Perform the translation.
     pub async fn send(self) -> Result<Vec<TextResult>, Error> {
         let client = self.client;
@@ -177,7 +275,31 @@ struct TranslateRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     source_lang: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     formality: Option<Formality>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_type: Option<ModelType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    split_sentences: Option<SplitSentences>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preserve_formatting: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outline_detection: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glossary_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    style_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_handling: Option<TagHandling>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    splitting_tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    non_splitting_tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ignore_tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show_billed_characters: Option<bool>,
 }
 
 /// Builder for [`DeepL`].

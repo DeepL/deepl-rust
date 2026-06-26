@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read endpoints: `get_source_languages` / `get_target_languages` (typed
   `Language` with a `supports_formality` flag), `get_usage` (grouped `Usage`
   subtypes with a derived `limit_reached`), and `get_glossary_language_pairs`.
+- Full `translate_text` options via chainable setters: `context`, `model_type`
+  (`ModelType`), `split_sentences` (`SplitSentences`), `preserve_formatting`,
+  `outline_detection`, `glossary_id`, `style_id`, `tag_handling` (`TagHandling`)
+  with `splitting_tags`/`non_splitting_tags`/`ignore_tags`, and
+  `show_billed_characters`. `TextResult` now also exposes `billed_characters`,
+  `model_type_used`, and `tag_handling_version`.
+- Contract test fixtures (`fixtures/index.json`) derived from the official
+  OpenAPI spec, shared with the Haskell SDK; contract tests pin the exact
+  request serialization and response decoding for every option and read
+  endpoint.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
