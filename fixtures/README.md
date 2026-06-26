@@ -1,0 +1,40 @@
+# Contract fixtures
+
+Language-neutral request/response fixtures for the DeepL API, derived from the
+official [OpenAPI spec](https://github.com/DeepLcom/openapi). They pin the wire
+contract (exact field names and enum values) that every DeepL SDK must satisfy,
+so the Rust and Haskell clients are checked against one shared source of truth.
+
+The same `index.json` is vendored identically in each SDK repo. Once a shared
+`deepl-fixtures` remote exists it will move to a submodule (tracked separately);
+until then, edits must be applied to both copies.
+
+## `index.json`
+
+```jsonc
+{
+  "version": 1,
+  "retry_policy": {           // canonical retry constants, as data
+    "base_ms": 500,
+    "multiplier": 2.0,
+    "jitter": "full",         // full-jitter exponential backoff
+    "max_attempts": 5,
+    "per_delay_cap_ms": 30000 // ceiling on a single backoff delay
+  },
+  "fixtures": [ /* … */ ]
+}
+```
+
+### Fixture object
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique identifier; tests select fixtures by name. |
+| `kind` | `json` (single response), `sequence` (ordered responses, replayed once each then `500`), `multipart`/`binary` (reserved for document translation). |
+| `expect_category` | For error fixtures, the typed error the SDK must map to: one of `auth`, `too_many_requests`, `quota`, `api`, `network`. |
+| `request` | `{ method, path, query?, body? }` — the call the SDK is expected to make. `body` pins the serialized request (field names + enum values). |
+| `response` | `{ status, headers?, body? }` for `kind: json`. |
+| `responses` | Ordered `[{ status, headers?, body? }]` for `kind: sequence`; a stateful stub returns each in turn, then `500`. |
+
+Tests assert both directions: the SDK serializes a documented call to exactly
+`request.body`, and decodes `response.body` into its typed DTOs.
