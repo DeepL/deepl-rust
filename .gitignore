@@ -1,0 +1,5 @@
+/target
+Cargo.lock
+
+# Local issue tracker (beads) — not shipped
+.beads/
