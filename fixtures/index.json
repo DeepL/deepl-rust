@@ -328,6 +328,62 @@
           "body": { "translations": [ { "detected_source_language": "EN", "text": "Hallo" } ] }
         }
       ]
+    },
+    {
+      "name": "document_upload",
+      "kind": "multipart",
+      "request": {
+        "method": "POST",
+        "path": "/v2/document",
+        "multipart": { "fields": { "target_lang": "DE" }, "file_field": "file" }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "document_id": "doc-1234567890",
+          "document_key": "key-abcdef0123456789"
+        }
+      }
+    },
+    {
+      "name": "document_status_sequence",
+      "kind": "sequence",
+      "request": {
+        "method": "POST",
+        "path": "/v2/document/doc-1234567890",
+        "body": { "document_key": "key-abcdef0123456789" }
+      },
+      "responses": [
+        { "status": 200, "body": { "document_id": "doc-1234567890", "status": "queued" } },
+        { "status": 200, "body": { "document_id": "doc-1234567890", "status": "translating", "seconds_remaining": 2 } },
+        { "status": 200, "body": { "document_id": "doc-1234567890", "status": "done", "billed_characters": 11 } }
+      ]
+    },
+    {
+      "name": "document_status_error",
+      "kind": "json",
+      "request": {
+        "method": "POST",
+        "path": "/v2/document/doc-1234567890",
+        "body": { "document_key": "key-abcdef0123456789" }
+      },
+      "response": {
+        "status": 200,
+        "body": { "document_id": "doc-1234567890", "status": "error", "error_message": "Unsupported file type" }
+      }
+    },
+    {
+      "name": "document_result",
+      "kind": "binary",
+      "request": {
+        "method": "POST",
+        "path": "/v2/document/doc-1234567890/result",
+        "body": { "document_key": "key-abcdef0123456789" }
+      },
+      "response": {
+        "status": 200,
+        "body_text": "Hallo, Welt! Dies ist das übersetzte Dokument."
+      }
     }
   ]
 }

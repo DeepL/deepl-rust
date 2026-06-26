@@ -30,7 +30,7 @@ until then, edits must be applied to both copies.
 | Field | Meaning |
 |---|---|
 | `name` | Unique identifier; tests select fixtures by name. |
-| `kind` | `json` (single response), `sequence` (ordered responses, replayed once each then `500`), `multipart`/`binary` (reserved for document translation). |
+| `kind` | `json` (single response), `sequence` (ordered responses, replayed once each then `500`), `multipart` (document upload — `request.multipart.fields` are form fields, `request.multipart.file_field` is the file part name; the body is not byte-compared), `binary` (document result — `response.body_text` holds the bytes as UTF-8 text, since JSON can't carry raw binary). |
 | `expect_category` | For error fixtures, the typed error the SDK must map to: one of `auth`, `too_many_requests`, `quota`, `api`, `network`. |
 | `request` | `{ method, path, query?, body? }` — the call the SDK is expected to make. `body` pins the serialized request (field names + enum values). |
 | `response` | `{ status, headers?, body? }` for `kind: json`. |
