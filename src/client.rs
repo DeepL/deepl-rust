@@ -1,12 +1,16 @@
 use std::fmt;
 use std::sync::Arc;
 
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
-use crate::types::{Formality, TextResult, TranslateResponse};
+use crate::types::{
+    Formality, GlossaryLanguagePair, GlossaryLanguagePairs, Language, TextResult,
+    TranslateResponse, Usage,
+};
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
 const PRO_API_URL: &str = "https://api.deepl.com";
@@ -72,6 +76,51 @@ impl DeepL {
                 formality: None,
             },
         }
+    }
+
+    /// The source languages the API can translate from.
+    ///
+    /// `supports_formality` is always `false` on source languages.
+    pub async fn get_source_languages(&self) -> Result<Vec<Language>, Error> {
+        self.get_json("/v2/languages", &[("type", "source")]).await
+    }
+
+    /// The target languages the API can translate into, including which support
+    /// the `formality` option.
+    pub async fn get_target_languages(&self) -> Result<Vec<Language>, Error> {
+        self.get_json("/v2/languages", &[("type", "target")]).await
+    }
+
+    /// Account usage and limits for the current billing period.
+    pub async fn get_usage(&self) -> Result<Usage, Error> {
+        self.get_json("/v2/usage", &[]).await
+    }
+
+    /// The source/target language pairs supported for glossaries.
+    pub async fn get_glossary_language_pairs(&self) -> Result<Vec<GlossaryLanguagePair>, Error> {
+        let wrapper: GlossaryLanguagePairs =
+            self.get_json("/v2/glossary-language-pairs", &[]).await?;
+        Ok(wrapper.supported_languages)
+    }
+
+    /// Issue an authenticated `GET` through the retry core and deserialize the
+    /// JSON body. Shared by the parameterless read endpoints.
+    async fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, Error> {
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.auth_key.header_value();
+        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
+            self.http
+                .get(url.as_str())
+                .header("Authorization", auth.as_str())
+                .query(query)
+                .send()
+        })
+        .await?;
+        resp.json().await.map_err(Error::network)
     }
 }
 

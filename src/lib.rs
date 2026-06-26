@@ -1,9 +1,9 @@
 //! Idiomatic, async-first Rust client for the DeepL API.
 //!
 //! Currently supports client construction with Free/Pro endpoint
-//! auto-detection and text translation. Additional capabilities (translation
-//! options, languages, usage, documents, glossaries, write, style rules) are
-//! planned.
+//! auto-detection, text translation, and the read endpoints (languages, usage,
+//! glossary language pairs). Additional capabilities (full translation options,
+//! documents, glossaries, write, style rules) are planned.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
@@ -24,7 +24,7 @@ mod types;
 pub use client::{DeepL, DeepLBuilder, TranslateText};
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
-pub use types::{Formality, TextResult};
+pub use types::{Formality, GlossaryLanguagePair, Language, TextResult, Usage, UsageDetail};
 
 /// Convenience result alias used throughout the crate.
 pub type Result<T> = std::result::Result<T, Error>;

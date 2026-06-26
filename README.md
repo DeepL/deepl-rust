@@ -38,7 +38,7 @@ default; enable the `native-tls` feature to use the platform TLS stack.
 async fn main() -> Result<(), deepl::Error> {
     let client = deepl::DeepL::new("your-key:fx"); // :fx => Free endpoint
 
-    let results = client.translate_text(["Hello, world!"], "DE").await?;
+    let results = client.translate_text(["Hello, world!"], "DE").send().await?;
     println!("{}", results[0].text);              // "Hallo, Welt!"
     println!("{}", results[0].detected_source_lang); // "EN"
 
@@ -50,6 +50,20 @@ Point the client at a mock or on-prem server with the builder:
 
 ```rust
 let client = deepl::DeepL::builder("your-key").server_url("http://localhost:3000").build();
+```
+
+### Languages and usage
+
+```rust
+let targets = client.get_target_languages().await?;
+for lang in &targets {
+    println!("{} ({}) formality={}", lang.code, lang.name, lang.supports_formality);
+}
+
+let usage = client.get_usage().await?;
+if usage.any_limit_reached() {
+    eprintln!("a usage limit has been reached this billing period");
+}
 ```
 
 ### Exceptions
@@ -79,7 +93,7 @@ The target scope matches the official SDKs.
 |---|---|
 | Translate text (basic) | ✅ implemented |
 | Translate text — full options (formality, glossary, context, model, tags) | 🚧 planned |
-| List languages / usage | 🚧 planned |
+| List languages / usage | ✅ implemented |
 | Document translation | 🚧 planned |
 | Glossaries (v3 multilingual) | 🚧 planned |
 | Write / rephrase, style rules, TM list | 🚧 planned |

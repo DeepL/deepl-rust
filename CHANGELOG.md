@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Async-first `DeepL` client with builder, Free/Pro endpoint auto-detection
   from the `:fx` key suffix, and `translate_text`.
+- Read endpoints: `get_source_languages` / `get_target_languages` (typed
+  `Language` with a `supports_formality` flag), `get_usage` (grouped `Usage`
+  subtypes with a derived `limit_reached`), and `get_glossary_language_pairs`.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on

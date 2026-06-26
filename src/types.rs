@@ -33,3 +33,111 @@ pub struct TextResult {
 pub(crate) struct TranslateResponse {
     pub translations: Vec<TextResult>,
 }
+
+/// A language supported by the API, as returned by `GET /v2/languages`.
+///
+/// `supports_formality` is only meaningful for target languages; it is absent
+/// (and so deserializes to `false`) on source languages.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Language {
+    /// The language code (e.g. `"EN"`, `"DE"`, `"PT-BR"`).
+    #[serde(rename = "language")]
+    pub code: String,
+    /// The human-readable language name (e.g. `"English"`).
+    pub name: String,
+    /// Whether the target language honors the `formality` option.
+    #[serde(default)]
+    pub supports_formality: bool,
+}
+
+/// One source/target language pair supported for glossaries, from
+/// `GET /v2/glossary-language-pairs`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GlossaryLanguagePair {
+    /// The glossary's source language code.
+    pub source_lang: String,
+    /// The glossary's target language code.
+    pub target_lang: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GlossaryLanguagePairs {
+    pub supported_languages: Vec<GlossaryLanguagePair>,
+}
+
+/// Consumption against a single usage limit (characters or documents).
+#[derive(Debug, Clone, Copy)]
+pub struct UsageDetail {
+    /// Amount used in the current billing period.
+    pub count: u64,
+    /// The limit for the current billing period.
+    pub limit: u64,
+}
+
+impl UsageDetail {
+    /// Whether usage has reached or exceeded the limit. DeepL does not send a
+    /// flag for this; it is derived from `count`/`limit`, matching the official
+    /// SDKs.
+    #[must_use]
+    pub fn limit_reached(&self) -> bool {
+        self.count >= self.limit
+    }
+}
+
+/// Account usage for the current billing period, from `GET /v2/usage`.
+///
+/// Which subtypes are present depends on the account: `character` is always
+/// returned; `document` and `team_document` only for accounts that meter them.
+#[derive(Debug, Clone)]
+pub struct Usage {
+    /// Character translation usage.
+    pub character: Option<UsageDetail>,
+    /// Per-account document usage.
+    pub document: Option<UsageDetail>,
+    /// Team-wide document usage.
+    pub team_document: Option<UsageDetail>,
+}
+
+impl Usage {
+    /// Whether any present usage subtype has reached its limit.
+    #[must_use]
+    pub fn any_limit_reached(&self) -> bool {
+        [self.character, self.document, self.team_document]
+            .into_iter()
+            .flatten()
+            .any(|d| d.limit_reached())
+    }
+}
+
+/// Flat wire shape of `GET /v2/usage`; grouped into [`Usage`] subtypes on
+/// deserialize. A subtype is present only when both its count and limit are.
+#[derive(Deserialize)]
+struct UsageWire {
+    character_count: Option<u64>,
+    character_limit: Option<u64>,
+    document_count: Option<u64>,
+    document_limit: Option<u64>,
+    team_document_count: Option<u64>,
+    team_document_limit: Option<u64>,
+}
+
+fn usage_detail(count: Option<u64>, limit: Option<u64>) -> Option<UsageDetail> {
+    match (count, limit) {
+        (Some(count), Some(limit)) => Some(UsageDetail { count, limit }),
+        _ => None,
+    }
+}
+
+impl<'de> Deserialize<'de> for Usage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let w = UsageWire::deserialize(deserializer)?;
+        Ok(Usage {
+            character: usage_detail(w.character_count, w.character_limit),
+            document: usage_detail(w.document_count, w.document_limit),
+            team_document: usage_detail(w.team_document_count, w.team_document_limit),
+        })
+    }
+}
