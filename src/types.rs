@@ -55,6 +55,17 @@ pub enum TagHandling {
     Html,
 }
 
+/// The tag-handling algorithm version (`tag_handling_version`), set on a request
+/// and echoed in [`TextResult::tag_handling_version`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagHandlingVersion {
+    /// The traditional algorithm (the current default).
+    V1,
+    /// The improved algorithm released in October 2025.
+    V2,
+}
+
 /// A single translated text result.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TextResult {
@@ -74,7 +85,7 @@ pub struct TextResult {
     /// The tag-handling algorithm version used. Present only when the request
     /// set `tag_handling`.
     #[serde(default)]
-    pub tag_handling_version: Option<String>,
+    pub tag_handling_version: Option<TagHandlingVersion>,
 }
 
 /// Envelope returned by `POST /v2/translate`.

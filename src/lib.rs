@@ -26,8 +26,8 @@ pub use client::{DeepL, DeepLBuilder, TranslateText};
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
-    Formality, GlossaryLanguagePair, Language, ModelType, SplitSentences, TagHandling, TextResult,
-    Usage, UsageDetail,
+    Formality, GlossaryLanguagePair, Language, ModelType, SplitSentences, TagHandling,
+    TagHandlingVersion, TextResult, Usage, UsageDetail,
 };
 
 /// Convenience result alias used throughout the crate.

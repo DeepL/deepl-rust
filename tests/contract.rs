@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepL, ModelType, Sleeper, SplitSentences, TagHandling};
+use deepl::{DeepL, ModelType, Sleeper, SplitSentences, TagHandling, TagHandlingVersion};
 use serde::Deserialize;
 use serde_json::Value;
 use wiremock::matchers::{body_json, method, path, query_param};
@@ -198,7 +198,62 @@ async fn translate_tag_handling_xml() {
         .send()
         .await
         .expect("tag_handling option set must serialize exactly");
-    assert_eq!(out[0].tag_handling_version.as_deref(), Some("v2"));
+    assert_eq!(out[0].tag_handling_version, Some(TagHandlingVersion::V2));
+}
+
+#[tokio::test]
+async fn translate_glossary_ids() {
+    let idx = index();
+    let (_s, client) = seed(idx.get("translate_glossary_ids")).await;
+    client
+        .translate_text(["Hello"], "DE")
+        .source_lang("EN")
+        .glossary_ids([
+            "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+            "a1b2c3d4-0000-0000-0000-000000000000",
+        ])
+        .send()
+        .await
+        .expect("glossary_ids must serialize exactly");
+}
+
+#[tokio::test]
+async fn translate_tag_handling_version() {
+    let idx = index();
+    let (_s, client) = seed(idx.get("translate_tag_handling_version")).await;
+    let out = client
+        .translate_text(["<b>Hello</b>"], "DE")
+        .tag_handling(TagHandling::Html)
+        .tag_handling_version(TagHandlingVersion::V2)
+        .send()
+        .await
+        .expect("tag_handling_version must serialize exactly");
+    assert_eq!(out[0].tag_handling_version, Some(TagHandlingVersion::V2));
+}
+
+#[tokio::test]
+async fn translate_translation_memory() {
+    let idx = index();
+    let (_s, client) = seed(idx.get("translate_translation_memory")).await;
+    client
+        .translate_text(["Hello"], "DE")
+        .translation_memory_id("a74d88fb-ed2a-4943-a664-a4512398b994")
+        .translation_memory_threshold(80)
+        .send()
+        .await
+        .expect("translation memory options must serialize exactly");
+}
+
+#[tokio::test]
+async fn translate_custom_instructions() {
+    let idx = index();
+    let (_s, client) = seed(idx.get("translate_custom_instructions")).await;
+    client
+        .translate_text(["Hello"], "DE")
+        .custom_instructions(["Use a friendly, diplomatic tone"])
+        .send()
+        .await
+        .expect("custom_instructions must serialize exactly");
 }
 
 #[tokio::test]

@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAPI spec, shared with the Haskell SDK; contract tests pin the exact
   request serialization and response decoding for every option and read
   endpoint.
+- Remaining documented translate options: `glossary_ids` (up to five),
+  `tag_handling_version` (typed `TagHandlingVersion`, also now the type of
+  `TextResult::tag_handling_version`), `translation_memory_id` /
+  `translation_memory_threshold`, and `custom_instructions`.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on

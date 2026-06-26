@@ -155,6 +155,84 @@
       }
     },
     {
+      "name": "translate_glossary_ids",
+      "kind": "json",
+      "request": {
+        "method": "POST",
+        "path": "/v2/translate",
+        "body": {
+          "text": ["Hello"],
+          "target_lang": "DE",
+          "source_lang": "EN",
+          "glossary_ids": [
+            "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+            "a1b2c3d4-0000-0000-0000-000000000000"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": { "translations": [ { "detected_source_language": "EN", "text": "Hallo" } ] }
+      }
+    },
+    {
+      "name": "translate_tag_handling_version",
+      "kind": "json",
+      "request": {
+        "method": "POST",
+        "path": "/v2/translate",
+        "body": {
+          "text": ["<b>Hello</b>"],
+          "target_lang": "DE",
+          "tag_handling": "html",
+          "tag_handling_version": "v2"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "translations": [
+            { "detected_source_language": "EN", "text": "<b>Hallo</b>", "tag_handling_version": "v2" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "translate_translation_memory",
+      "kind": "json",
+      "request": {
+        "method": "POST",
+        "path": "/v2/translate",
+        "body": {
+          "text": ["Hello"],
+          "target_lang": "DE",
+          "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994",
+          "translation_memory_threshold": 80
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": { "translations": [ { "detected_source_language": "EN", "text": "Hallo" } ] }
+      }
+    },
+    {
+      "name": "translate_custom_instructions",
+      "kind": "json",
+      "request": {
+        "method": "POST",
+        "path": "/v2/translate",
+        "body": {
+          "text": ["Hello"],
+          "target_lang": "DE",
+          "custom_instructions": ["Use a friendly, diplomatic tone"]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": { "translations": [ { "detected_source_language": "EN", "text": "Hallo" } ] }
+      }
+    },
+    {
       "name": "languages_source",
       "kind": "json",
       "request": {

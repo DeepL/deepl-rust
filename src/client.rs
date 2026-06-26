@@ -9,7 +9,7 @@ use crate::error::Error;
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{
     Formality, GlossaryLanguagePair, GlossaryLanguagePairs, Language, ModelType, SplitSentences,
-    TagHandling, TextResult, TranslateResponse, Usage,
+    TagHandling, TagHandlingVersion, TextResult, TranslateResponse, Usage,
 };
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
@@ -80,11 +80,16 @@ impl DeepL {
                 preserve_formatting: None,
                 outline_detection: None,
                 glossary_id: None,
+                glossary_ids: Vec::new(),
                 style_id: None,
                 tag_handling: None,
+                tag_handling_version: None,
                 splitting_tags: Vec::new(),
                 non_splitting_tags: Vec::new(),
                 ignore_tags: Vec::new(),
+                translation_memory_id: None,
+                translation_memory_threshold: None,
+                custom_instructions: Vec::new(),
                 show_billed_characters: None,
             },
         }
@@ -192,9 +197,21 @@ impl TranslateText<'_> {
         self
     }
 
-    /// Use a glossary. Requires [`source_lang`](Self::source_lang) to be set.
+    /// Use a single glossary. Requires [`source_lang`](Self::source_lang) to be
+    /// set; mutually exclusive with [`glossary_ids`](Self::glossary_ids).
     pub fn glossary_id(mut self, id: impl Into<String>) -> Self {
         self.req.glossary_id = Some(id.into());
+        self
+    }
+
+    /// Use up to five glossaries. Requires [`source_lang`](Self::source_lang);
+    /// mutually exclusive with [`glossary_id`](Self::glossary_id).
+    pub fn glossary_ids<I, S>(mut self, ids: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.req.glossary_ids = ids.into_iter().map(Into::into).collect();
         self
     }
 
@@ -207,6 +224,36 @@ impl TranslateText<'_> {
     /// Enable tag handling for XML or HTML input.
     pub fn tag_handling(mut self, tag_handling: TagHandling) -> Self {
         self.req.tag_handling = Some(tag_handling);
+        self
+    }
+
+    /// Select the tag-handling algorithm version.
+    pub fn tag_handling_version(mut self, version: TagHandlingVersion) -> Self {
+        self.req.tag_handling_version = Some(version);
+        self
+    }
+
+    /// Use a translation memory by ID.
+    pub fn translation_memory_id(mut self, id: impl Into<String>) -> Self {
+        self.req.translation_memory_id = Some(id.into());
+        self
+    }
+
+    /// Minimum match percentage (0–100) for a translation-memory segment to
+    /// apply.
+    pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
+        self.req.translation_memory_threshold = Some(threshold);
+        self
+    }
+
+    /// Up to ten natural-language instructions that customize the translation
+    /// (next-gen models only).
+    pub fn custom_instructions<I, S>(mut self, instructions: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.req.custom_instructions = instructions.into_iter().map(Into::into).collect();
         self
     }
 
@@ -288,16 +335,26 @@ struct TranslateRequest {
     outline_detection: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     glossary_id: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    glossary_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     style_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag_handling: Option<TagHandling>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag_handling_version: Option<TagHandlingVersion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     splitting_tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     non_splitting_tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ignore_tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation_memory_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation_memory_threshold: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    custom_instructions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     show_billed_characters: Option<bool>,
 }
