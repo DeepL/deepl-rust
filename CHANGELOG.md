@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (round-trip + auth failure), retry tests (Retry-After honored, give-up after
   max attempts, terminal 403, full-jitter bounds), and an env-gated live test.
 
+### Changed
+
+- `translate_text` now returns a `TranslateText` request builder: call
+  `.send().await`, chaining optional `.formality(..)` / `.source_lang(..)`.
+  Adding future options is a SemVer-compatible change.
+
 ### Security
 
 - Auth key wrapped in a redacting type — never appears in `Debug`/`Display` or

@@ -8,7 +8,7 @@
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
 //! let client = deepl::DeepL::new("your-key:fx"); // :fx => free endpoint
-//! let out = client.translate_text(["Hello, world!"], "DE").await?;
+//! let out = client.translate_text(["Hello, world!"], "DE").send().await?;
 //! println!("{}", out[0].text);
 //! # Ok(())
 //! # }
@@ -21,7 +21,7 @@ mod error;
 mod retry;
 mod types;
 
-pub use client::{DeepL, DeepLBuilder};
+pub use client::{DeepL, DeepLBuilder, TranslateText};
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{Formality, TextResult};

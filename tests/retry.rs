@@ -54,7 +54,7 @@ async fn honors_retry_after_then_succeeds() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    let out = client.translate_text(["Hello"], "DE").await.unwrap();
+    let out = client.translate_text(["Hello"], "DE").send().await.unwrap();
     assert_eq!(out[0].text, "Hallo");
 
     let delays = rec.delays();
@@ -77,7 +77,11 @@ async fn gives_up_after_max_attempts() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    let err = client.translate_text(["Hello"], "DE").await.unwrap_err();
+    let err = client
+        .translate_text(["Hello"], "DE")
+        .send()
+        .await
+        .unwrap_err();
     assert!(matches!(err, deepl::Error::TooManyRequests));
     // 5 attempts => 4 backoff sleeps
     assert_eq!(rec.delays().len(), 4);
@@ -98,7 +102,11 @@ async fn does_not_retry_terminal_403() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    let err = client.translate_text(["Hello"], "DE").await.unwrap_err();
+    let err = client
+        .translate_text(["Hello"], "DE")
+        .send()
+        .await
+        .unwrap_err();
     assert!(matches!(err, deepl::Error::Auth));
     assert_eq!(rec.delays().len(), 0, "403 is terminal — no retry");
 }
@@ -112,7 +120,11 @@ async fn retries_network_errors_then_gives_up() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    let err = client.translate_text(["Hello"], "DE").await.unwrap_err();
+    let err = client
+        .translate_text(["Hello"], "DE")
+        .send()
+        .await
+        .unwrap_err();
     assert!(matches!(err, deepl::Error::Network(_)));
     assert_eq!(rec.delays().len(), 4, "5 attempts => 4 backoffs");
 }
@@ -132,7 +144,7 @@ async fn no_retry_on_first_success() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    client.translate_text(["Hello"], "DE").await.unwrap();
+    client.translate_text(["Hello"], "DE").send().await.unwrap();
     assert_eq!(rec.delays().len(), 0, "happy path performs no backoff");
 }
 
@@ -150,7 +162,7 @@ async fn sends_redacted_key_as_auth_header() {
         .server_url(server.uri())
         .build();
     // Succeeds only if the exact header value reached the server.
-    client.translate_text(["Hello"], "DE").await.unwrap();
+    client.translate_text(["Hello"], "DE").send().await.unwrap();
 }
 
 #[tokio::test]
@@ -174,7 +186,7 @@ async fn retries_5xx_with_full_jitter_within_cap() {
         .sleeper(Arc::new(rec.clone()))
         .build();
 
-    client.translate_text(["Hello"], "DE").await.unwrap();
+    client.translate_text(["Hello"], "DE").send().await.unwrap();
 
     let delays = rec.delays();
     assert_eq!(delays.len(), 1);

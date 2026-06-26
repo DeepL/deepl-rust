@@ -44,35 +44,74 @@ impl DeepL {
         DeepLBuilder::new(auth_key)
     }
 
-    /// Translate one or more texts into `target_lang` (e.g. `"DE"`).
+    /// Begin a translation request. `texts` and `target_lang` are required;
+    /// chain optional setters (e.g. [`TranslateText::formality`]) and finish
+    /// with [`TranslateText::send`].
     ///
-    /// Currently exposes only the target language; the full option set (source
-    /// language, formality, glossary, context, model type, tag handling) is
-    /// planned.
-    pub async fn translate_text<I, S>(
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepL) -> Result<(), deepl::Error> {
+    /// let out = client.translate_text(["Hello"], "DE").send().await?;
+    /// # let _ = out; Ok(())
+    /// # }
+    /// ```
+    pub fn translate_text<I, S>(
         &self,
         texts: I,
-        target_lang: &str,
-    ) -> Result<Vec<TextResult>, Error>
+        target_lang: impl Into<String>,
+    ) -> TranslateText<'_>
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        let req = TranslateRequest {
-            text: texts.into_iter().map(Into::into).collect(),
-            target_lang: target_lang.to_string(),
-            source_lang: None,
-            formality: None,
-        };
+        TranslateText {
+            client: self,
+            req: TranslateRequest {
+                text: texts.into_iter().map(Into::into).collect(),
+                target_lang: target_lang.into(),
+                source_lang: None,
+                formality: None,
+            },
+        }
+    }
+}
 
-        let url = format!("{}/v2/translate", self.base_url);
-        let auth = self.auth_key.header_value();
+/// A pending text-translation request. Add options with the chainable setters,
+/// then call [`send`](TranslateText::send).
+///
+/// New optional parameters are added as methods, keeping additions
+/// SemVer-compatible.
+#[must_use = "a translation is only performed when you call .send().await"]
+pub struct TranslateText<'a> {
+    client: &'a DeepL,
+    req: TranslateRequest,
+}
 
-        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
-            self.http
+impl TranslateText<'_> {
+    /// Set the source language (otherwise DeepL auto-detects).
+    pub fn source_lang(mut self, lang: impl Into<String>) -> Self {
+        self.req.source_lang = Some(lang.into());
+        self
+    }
+
+    /// Set the target-language formality.
+    pub fn formality(mut self, formality: Formality) -> Self {
+        self.req.formality = Some(formality);
+        self
+    }
+
+    /// Perform the translation.
+    pub async fn send(self) -> Result<Vec<TextResult>, Error> {
+        let client = self.client;
+        let url = format!("{}/v2/translate", client.base_url);
+        let auth = client.auth_key.header_value();
+        let req = &self.req;
+
+        let resp = execute_with_retry(client.sleeper.as_ref(), &client.policy, || {
+            client
+                .http
                 .post(url.as_str())
                 .header("Authorization", auth.as_str())
-                .json(&req)
+                .json(req)
                 .send()
         })
         .await?;

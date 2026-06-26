@@ -19,6 +19,7 @@ async fn live_translate_text_en_to_de() {
     let client = DeepL::new(key);
     let out = client
         .translate_text(["Hello, world!"], "DE")
+        .send()
         .await
         .expect("live translation should succeed");
 

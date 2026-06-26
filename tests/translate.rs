@@ -1,5 +1,5 @@
-use deepl::DeepL;
-use wiremock::matchers::{header, method, path};
+use deepl::{DeepL, Formality};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -23,6 +23,7 @@ async fn translate_text_round_trip() {
 
     let out = client
         .translate_text(["Hello, world!"], "DE")
+        .send()
         .await
         .expect("translation should succeed");
 
@@ -45,8 +46,34 @@ async fn auth_failure_maps_to_auth_error() {
 
     let err = client
         .translate_text(["Hello"], "DE")
+        .send()
         .await
         .expect_err("403 should be an error");
 
     assert!(matches!(err, deepl::Error::Auth));
+}
+
+#[tokio::test]
+async fn formality_option_is_serialized_on_the_wire() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/v2/translate"))
+        .and(body_partial_json(
+            serde_json::json!({ "formality": "more" }),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "translations": [{ "detected_source_language": "EN", "text": "Hallo" }]
+        })))
+        .mount(&server)
+        .await;
+
+    let client = DeepL::builder("k").server_url(server.uri()).build();
+    // Matches (and thus succeeds) only if `formality: "more"` is in the body.
+    client
+        .translate_text(["Hello"], "DE")
+        .formality(Formality::More)
+        .send()
+        .await
+        .expect("formality option should be sent");
 }
