@@ -1,16 +1,23 @@
 use std::fmt;
+use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use tokio::io::AsyncWriteExt;
 
 use crate::auth::AuthKey;
-use crate::error::Error;
+use crate::error::{map_status, Error};
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{
-    Formality, GlossaryLanguagePair, GlossaryLanguagePairs, Language, ModelType, SplitSentences,
-    TagHandling, TagHandlingVersion, TextResult, TranslateResponse, Usage,
+    DocStatus, DocumentHandle, DocumentStatus, Formality, GlossaryLanguagePair,
+    GlossaryLanguagePairs, Language, ModelType, SplitSentences, TagHandling, TagHandlingVersion,
+    TextResult, TranslateResponse, Usage,
 };
+
+/// Maximum status polls before a document translation is declared timed out.
+const MAX_DOCUMENT_POLLS: u32 = 60;
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
 const PRO_API_URL: &str = "https://api.deepl.com";
@@ -118,6 +125,159 @@ impl DeepL {
         let wrapper: GlossaryLanguagePairs =
             self.get_json("/v2/glossary-language-pairs", &[]).await?;
         Ok(wrapper.supported_languages)
+    }
+
+    /// Upload a document for translation, returning the [`DocumentHandle`] used
+    /// to poll and download.
+    ///
+    /// This is **not** retried: DeepL bills on acceptance, so a retried upload
+    /// could double-bill.
+    pub async fn upload_document(&self, upload: DocumentUpload) -> Result<DocumentHandle, Error> {
+        let url = format!("{}/v2/document", self.base_url);
+
+        let mut form = reqwest::multipart::Form::new().text("target_lang", upload.target_lang);
+        if let Some(source) = upload.source_lang {
+            form = form.text("source_lang", source);
+        }
+        if let Some(formality) = upload.formality {
+            form = form.text("formality", formality_param(formality));
+        }
+        form = form.part(
+            "file",
+            reqwest::multipart::Part::bytes(upload.content).file_name(upload.filename),
+        );
+
+        let resp = self
+            .http
+            .post(&url)
+            .header("Authorization", self.auth_key.header_value())
+            .multipart(form)
+            .send()
+            .await
+            .map_err(Error::network)?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(map_status(status.as_u16(), body));
+        }
+        resp.json().await.map_err(Error::network)
+    }
+
+    /// Fetch the current status of a document translation.
+    pub async fn document_status(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
+        let url = format!("{}/v2/document/{}", self.base_url, handle.document_id);
+        let auth = self.auth_key.header_value();
+        let body = DocumentKeyBody {
+            document_key: &handle.document_key,
+        };
+        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
+            self.http
+                .post(url.as_str())
+                .header("Authorization", auth.as_str())
+                .json(&body)
+                .send()
+        })
+        .await?;
+        resp.json().await.map_err(Error::network)
+    }
+
+    /// Stream a finished translation to `output`, one chunk at a time so even
+    /// large files download with bounded memory.
+    pub async fn download_document(
+        &self,
+        handle: &DocumentHandle,
+        output: impl AsRef<Path>,
+    ) -> Result<(), Error> {
+        let url = format!(
+            "{}/v2/document/{}/result",
+            self.base_url, handle.document_id
+        );
+        let body = DocumentKeyBody {
+            document_key: &handle.document_key,
+        };
+        let mut resp = self
+            .http
+            .post(&url)
+            .header("Authorization", self.auth_key.header_value())
+            .json(&body)
+            .send()
+            .await
+            .map_err(Error::network)?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            return Err(map_status(status.as_u16(), text));
+        }
+
+        let mut file = tokio::fs::File::create(output).await?;
+        while let Some(chunk) = resp.chunk().await.map_err(Error::network)? {
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        Ok(())
+    }
+
+    /// Read a file, upload it, poll to completion, and stream the result to
+    /// `output`. On failure the returned [`Error::Document`] carries the handle,
+    /// so a caller can re-poll/re-download without re-uploading (re-billing).
+    pub async fn translate_document_from_path(
+        &self,
+        input: impl AsRef<Path>,
+        output: impl AsRef<Path>,
+        target_lang: impl Into<String>,
+    ) -> Result<DocumentStatus, Error> {
+        let input = input.as_ref();
+        let content = tokio::fs::read(input).await?;
+        let filename = input
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document")
+            .to_string();
+
+        let handle = self
+            .upload_document(DocumentUpload {
+                filename,
+                content,
+                target_lang: target_lang.into(),
+                source_lang: None,
+                formality: None,
+            })
+            .await?;
+        let status = self.poll_document(&handle).await?;
+        self.download_document(&handle, output).await?;
+        Ok(status)
+    }
+
+    /// Poll status until the translation is done or errors, waiting between
+    /// polls (honoring `seconds_remaining`, capped). Gives up after
+    /// [`MAX_DOCUMENT_POLLS`].
+    async fn poll_document(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
+        for _ in 0..MAX_DOCUMENT_POLLS {
+            let status = self.document_status(handle).await?;
+            match status.status {
+                DocStatus::Done => return Ok(status),
+                DocStatus::Error => {
+                    return Err(Error::Document {
+                        handle: handle.clone(),
+                        message: status
+                            .error_message
+                            .unwrap_or_else(|| "document translation failed".to_string()),
+                    })
+                }
+                _ => {
+                    let secs = status.seconds_remaining.unwrap_or(0);
+                    let wait = Duration::from_millis((secs * 1000).max(500))
+                        .min(Duration::from_millis(self.policy.per_delay_cap_ms));
+                    self.sleeper.sleep(wait).await;
+                }
+            }
+        }
+        Err(Error::Document {
+            handle: handle.clone(),
+            message: "document translation did not finish within 60 polls".to_string(),
+        })
     }
 
     /// Issue an authenticated `GET` through the retry core and deserialize the
@@ -357,6 +517,39 @@ struct TranslateRequest {
     custom_instructions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     show_billed_characters: Option<bool>,
+}
+
+/// A document to translate, for [`DeepL::upload_document`].
+pub struct DocumentUpload {
+    /// The filename sent in the multipart `file` part (DeepL infers the format
+    /// from its extension).
+    pub filename: String,
+    /// The raw document bytes.
+    pub content: Vec<u8>,
+    /// The target language (e.g. `"DE"`).
+    pub target_lang: String,
+    /// Optional source language (otherwise auto-detected).
+    pub source_lang: Option<String>,
+    /// Optional formality.
+    pub formality: Option<Formality>,
+}
+
+/// The multipart form value for a formality (the document API takes form
+/// fields, not JSON).
+fn formality_param(formality: Formality) -> &'static str {
+    match formality {
+        Formality::Default => "default",
+        Formality::More => "more",
+        Formality::Less => "less",
+        Formality::PreferMore => "prefer_more",
+        Formality::PreferLess => "prefer_less",
+    }
+}
+
+/// Body of the status and result endpoints: just the document key.
+#[derive(Serialize)]
+struct DocumentKeyBody<'a> {
+    document_key: &'a str,
 }
 
 /// Builder for [`DeepL`].

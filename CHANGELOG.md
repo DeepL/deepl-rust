@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tag_handling_version` (typed `TagHandlingVersion`, also now the type of
   `TextResult::tag_handling_version`), `translation_memory_id` /
   `translation_memory_threshold`, and `custom_instructions`.
+- Document translation: `upload_document` (multipart, never auto-retried),
+  `document_status`, `download_document` (streamed via `Response::chunk` to a
+  file, bounded memory), and the `translate_document_from_path` convenience.
+  New `Error::Document` carries the `DocumentHandle` for recovery without
+  re-upload; new `Error::Io` for local file failures.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on

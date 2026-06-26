@@ -78,6 +78,8 @@ DeepL's status codes to typed variants:
 | `Error::Quota` | 456 — character quota exhausted |
 | `Error::Api { status, body }` | any other non-success status |
 | `Error::Network(_)` | transport-level failure |
+| `Error::Document { handle, message }` | document translation failed; handle retained for recovery |
+| `Error::Io(_)` | local file read/write failure (document APIs) |
 
 ### Configuration
 
@@ -94,7 +96,7 @@ The target scope matches the official SDKs.
 | Translate text (basic) | ✅ implemented |
 | Translate text — full options (formality, glossary, context, model, tags) | ✅ implemented |
 | List languages / usage | ✅ implemented |
-| Document translation | 🚧 planned |
+| Document translation | ✅ implemented |
 | Glossaries (v3 multilingual) | 🚧 planned |
 | Write / rephrase, style rules, TM list | 🚧 planned |
 | Realtime voice, admin, glossary v2 | ⛔ out of scope |

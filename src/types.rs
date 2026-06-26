@@ -125,6 +125,48 @@ pub(crate) struct GlossaryLanguagePairs {
     pub supported_languages: Vec<GlossaryLanguagePair>,
 }
 
+/// Identifies an in-progress document translation. Both fields are needed to
+/// poll status or download the result; the key is returned only once (at
+/// upload), so it is retained in [`crate::Error::Document`] on failure for
+/// recovery.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DocumentHandle {
+    /// The server-assigned document ID.
+    pub document_id: String,
+    /// The document key, required (with the ID) to poll and download.
+    pub document_key: String,
+}
+
+/// The lifecycle state of a document translation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocStatus {
+    /// Accepted, not yet started.
+    Queued,
+    /// In progress.
+    Translating,
+    /// Finished; the result can be downloaded.
+    Done,
+    /// Failed; see [`DocumentStatus::error_message`].
+    Error,
+}
+
+/// A document-status response from `POST /v2/document/{id}`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DocumentStatus {
+    /// The current lifecycle state.
+    pub status: DocStatus,
+    /// Estimated seconds until completion, when translating.
+    #[serde(default)]
+    pub seconds_remaining: Option<u64>,
+    /// Characters billed, present once done.
+    #[serde(default)]
+    pub billed_characters: Option<u64>,
+    /// The failure reason, present when `status` is [`DocStatus::Error`].
+    #[serde(default)]
+    pub error_message: Option<String>,
+}
+
 /// Consumption against a single usage limit (characters or documents).
 #[derive(Debug, Clone, Copy)]
 pub struct UsageDetail {

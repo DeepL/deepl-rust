@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::types::DocumentHandle;
+
 /// Max bytes of an API error body retained in [`Error::Api`] — bounds leakage
 /// of user text / handles into error values.
 const MAX_ERROR_BODY: usize = 200;
@@ -35,6 +37,21 @@ pub enum Error {
     /// handles), so neither `Display` nor the source echoes it.
     #[error("network error: {0}")]
     Network(#[source] reqwest::Error),
+
+    /// A document translation failed (or timed out) server-side. Carries the
+    /// [`DocumentHandle`] so the caller can re-poll or re-download without
+    /// re-uploading (which would re-bill).
+    #[error("document translation failed: {message}")]
+    Document {
+        /// The handle for the failed translation, for recovery.
+        handle: DocumentHandle,
+        /// The server-provided reason, when available.
+        message: String,
+    },
+
+    /// A local I/O failure reading the input or writing the downloaded result.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 impl Error {
