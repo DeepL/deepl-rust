@@ -5,9 +5,10 @@ official [OpenAPI spec](https://github.com/DeepLcom/openapi). They pin the wire
 contract (exact field names and enum values) that every DeepL SDK must satisfy,
 so the Rust and Haskell clients are checked against one shared source of truth.
 
-The same `index.json` is vendored identically in each SDK repo. Once a shared
-`deepl-fixtures` remote exists it will move to a submodule (tracked separately);
-until then, edits must be applied to both copies.
+The same `index.json` is vendored identically in each SDK repo. Each repo is
+self-contained — matching the official DeepL SDK family, which don't share a
+cross-repo fixtures dependency — so apply any edit to **both** copies and keep
+them byte-identical.
 
 ## `index.json`
 
