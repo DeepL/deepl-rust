@@ -18,8 +18,12 @@ use crate::types::{
     TranslationMemory, TranslationMemoryList, Usage, WriteResult, WritingStyle,
 };
 
-/// Maximum status polls before a document translation is declared timed out.
-const MAX_DOCUMENT_POLLS: u32 = 60;
+/// Total wait budget for document polling before declaring a timeout (5 min).
+const POLL_TIMEOUT_MS: u64 = 300_000;
+/// Minimum (and default) inter-poll interval.
+const POLL_MIN_MS: u64 = 5_000;
+/// Maximum inter-poll interval (the `seconds_remaining` hint is clamped to this).
+const POLL_MAX_MS: u64 = 30_000;
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
 const PRO_API_URL: &str = "https://api.deepl.com";
@@ -516,10 +520,14 @@ impl DeepL {
     }
 
     /// Poll status until the translation is done or errors, waiting between
-    /// polls (honoring `seconds_remaining`, capped). Gives up after
-    /// [`MAX_DOCUMENT_POLLS`].
+    /// polls. The interval honors `seconds_remaining`, clamped to
+    /// [`POLL_MIN_MS`]–[`POLL_MAX_MS`] (5 s default, 30 s cap); gives up once the
+    /// accumulated wait would exceed [`POLL_TIMEOUT_MS`] (5 minutes). The budget
+    /// is measured from the (injected) sleep durations, so it is deterministic in
+    /// tests rather than wall-clock-dependent.
     async fn poll_document(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
-        for _ in 0..MAX_DOCUMENT_POLLS {
+        let mut waited_ms: u64 = 0;
+        loop {
             let status = self.document_status(handle).await?;
             match status.status {
                 DocStatus::Done => return Ok(status),
@@ -532,17 +540,22 @@ impl DeepL {
                     })
                 }
                 _ => {
-                    let secs = status.seconds_remaining.unwrap_or(0);
-                    let wait = Duration::from_millis((secs * 1000).max(500))
-                        .min(Duration::from_millis(self.policy.per_delay_cap_ms));
-                    self.sleeper.sleep(wait).await;
+                    let wait_ms = status
+                        .seconds_remaining
+                        .map_or(POLL_MIN_MS, |s| s.saturating_mul(1000))
+                        .clamp(POLL_MIN_MS, POLL_MAX_MS);
+                    if waited_ms + wait_ms > POLL_TIMEOUT_MS {
+                        return Err(Error::Document {
+                            handle: handle.clone(),
+                            message: "document translation did not finish within 300 seconds"
+                                .to_string(),
+                        });
+                    }
+                    self.sleeper.sleep(Duration::from_millis(wait_ms)).await;
+                    waited_ms += wait_ms;
                 }
             }
         }
-        Err(Error::Document {
-            handle: handle.clone(),
-            message: "document translation did not finish within 60 polls".to_string(),
-        })
     }
 
     /// Issue an authenticated `GET` through the retry core and deserialize the

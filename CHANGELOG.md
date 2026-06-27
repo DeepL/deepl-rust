@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Adding future options is a SemVer-compatible change.
 - `DeepLBuilder::build` now returns `Result<DeepL, Error>` (configuration such
   as a proxy URL can fail). `DeepL::new` is unchanged and infallible.
+- Document polling now times out on a 5-minute total wait budget (measured from
+  the injected sleeps) with a 5 s–30 s inter-poll interval, replacing the prior
+  fixed 60-poll cap.
 
 ### Security
 

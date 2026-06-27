@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepL, DocStatus, Sleeper};
+use deepl::{DeepL, DocStatus, DocumentUpload, Sleeper};
 use serde_json::Value;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -166,5 +166,79 @@ async fn document_error_carries_the_handle() {
 
     // The output file must not have been created on failure.
     assert!(!output.exists());
+    let _ = std::fs::remove_file(&input);
+}
+
+#[tokio::test]
+async fn upload_is_not_retried_on_429() {
+    // Billing safety: a document is billed on acceptance, so a retried upload
+    // could double-bill. A 429 on upload must surface immediately, with exactly
+    // one request reaching the server (NOT routed through the retry core).
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+
+    let err = client(&server)
+        .upload_document(DocumentUpload {
+            filename: "a.txt".to_string(),
+            content: b"hello".to_vec(),
+            target_lang: "DE".to_string(),
+            source_lang: None,
+            formality: None,
+        })
+        .await
+        .expect_err("a 429 on upload must surface, not retry");
+    assert!(matches!(err, deepl::Error::TooManyRequests));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests.len(),
+        1,
+        "upload must be issued exactly once (billed on acceptance), got {}",
+        requests.len()
+    );
+}
+
+#[tokio::test]
+async fn poll_times_out_after_300_seconds_of_waiting() {
+    // A document stuck "translating" must abort once the accumulated poll wait
+    // would exceed 300s — measured from the (no-op) injected sleeps, so the test
+    // is deterministic and does not actually wait.
+    let server = MockServer::start().await;
+    let upload = fixture(&fixtures(), "document_upload");
+    Mock::given(method("POST"))
+        .and(path("/v2/document"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(upload["response"]["body"].clone()))
+        .mount(&server)
+        .await;
+    // Status always "translating" (no seconds_remaining → 5s interval).
+    Mock::given(method("POST"))
+        .and(path("/v2/document/doc-1234567890"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "document_id": "doc-1234567890", "status": "translating" }),
+        ))
+        .mount(&server)
+        .await;
+
+    let input = temp_path("timeout-input.txt");
+    let output = temp_path("timeout-output.txt");
+    std::fs::write(&input, b"Hello").unwrap();
+
+    let err = client(&server)
+        .translate_document_from_path(&input, &output, "DE")
+        .await
+        .expect_err("a never-finishing document must time out");
+    match err {
+        deepl::Error::Document { message, .. } => {
+            assert!(
+                message.contains("300 seconds"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected Error::Document timeout, got {other:?}"),
+    }
     let _ = std::fs::remove_file(&input);
 }
