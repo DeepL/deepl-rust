@@ -1,13 +1,20 @@
 # deepl-rust
 
-Async-first Rust client library for the [DeepL API](https://developers.deepl.com).
-Translate text (and, as the library matures, documents, glossaries, and more)
-between any of the languages DeepL supports.
+An async-first Rust client for the [DeepL API](https://developers.deepl.com),
+with parity to the official DeepL SDK family (Python, Node, Ruby, PHP, .NET).
 
-> **Status: early development.** Aims for parity with the official DeepL SDK
-> family (Python/Node/Ruby/PHP/.NET). Text and document translation,
-> multilingual glossaries, text improvement (write/rephrase), and style rules
-> are implemented — see [Roadmap](#roadmap). Not yet published to crates.io.
+## Features
+
+- **Text translation** with the full option set — formality, glossaries,
+  context, model selection, and tag handling
+- **Document translation** — upload, poll, and download, streamed with bounded memory
+- **Multilingual glossaries** (v3)
+- **Write / rephrase**, style rules, and translation-memory listing
+- **Languages and usage** lookup
+- **Free/Pro endpoint auto-detection**, automatic retries with full-jitter
+  backoff, connection pooling, and a typed error taxonomy
+
+Realtime voice, admin endpoints, and the legacy glossary v2 API are out of scope.
 
 ## Getting an authentication key
 
@@ -19,12 +26,11 @@ client auto-detects whether to use the Free (`api-free.deepl.com`) or Pro
 
 ## Installation
 
-Add the crate to your `Cargo.toml` (path/git dependency until published):
+The crate is `deepl-rust` and is imported in code as `deepl`. Add it to your
+`Cargo.toml`:
 
 ```toml
 [dependencies]
-# Published as `deepl-rust` (the bare `deepl` name is taken on crates.io);
-# imported in code as `deepl`.
 deepl-rust = { git = "https://github.com/DeepLcom/deepl-rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -150,20 +156,6 @@ let client = deepl::DeepL::builder("your-key:fx")
   verification (testing only).
 - **Retries** — automatic on 429/5xx with full-jitter backoff (see above).
 - **Connection pooling** — on by default; the client is cheap to clone.
-
-## Roadmap
-
-The target scope matches the official SDKs.
-
-| Capability | Status |
-|---|---|
-| Translate text (basic) | ✅ implemented |
-| Translate text — full options (formality, glossary, context, model, tags) | ✅ implemented |
-| List languages / usage | ✅ implemented |
-| Document translation | ✅ implemented |
-| Glossaries (v3 multilingual) | ✅ implemented |
-| Write / rephrase, style rules, TM list | ✅ implemented |
-| Realtime voice, admin, glossary v2 | ⛔ out of scope |
 
 ## Issues
 

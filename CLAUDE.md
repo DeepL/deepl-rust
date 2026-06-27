@@ -2,8 +2,8 @@
 
 ## Overview
 
-Async-first Rust client library for the DeepL API. Early-development library
-targeting parity with the official DeepL SDK family.
+Async-first Rust client library for the DeepL API, targeting parity with the
+official DeepL SDK family.
 
 Scope (in): translate, languages, usage, write/rephrase, document translation,
 glossaries v3, style rules, TM list. Out: realtime voice, admin, glossary v2.
@@ -68,6 +68,6 @@ cargo clippy --all-targets -- -D warnings
 - [ ] `cargo fmt --check` + `cargo clippy -D warnings` clean
 - [ ] Unit + integration tests for new behavior (TDD)
 - [ ] `CHANGELOG.md` updated under `[Unreleased]`
-- [ ] `README.md` roadmap/usage updated if user-facing
+- [ ] `README.md` features/usage updated if user-facing
 - [ ] rustdoc on new public items
 - [ ] Commit messages follow Conventional Commits
