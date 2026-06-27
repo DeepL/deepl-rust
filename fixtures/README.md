@@ -25,6 +25,12 @@ until then, edits must be applied to both copies.
 }
 ```
 
+`per_delay_cap_ms` bounds **each individual backoff delay**, not the aggregate
+retry time — matching the official DeepL SDKs, whose backoff is capped per
+attempt (e.g. deepl-python's `BACKOFF_MAX`) with no total-time budget. So with
+`max_attempts: 5` a client makes at most 5 attempts, each preceded by a jittered
+delay of at most 30 s; there is deliberately no overall retry-time ceiling.
+
 ### Fixture object
 
 | Field | Meaning |
