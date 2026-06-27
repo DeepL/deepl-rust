@@ -1,0 +1,74 @@
+# Note: This GitLab CI configuration is used for internal testing; users of the
+# library can ignore it.
+#
+# Hermetic by design: the integration tests use in-process wiremock, so the
+# pipeline needs no DEEPL_AUTH_KEY, no deepl-mock service, and no network.
+#
+# Self-contained for now. When the shared ci-libs-for-client-libraries hooks are
+# in place, this can `include` the per-SDK config like the other SDKs; until
+# then it runs standalone so it has no cross-project merge dependency.
+default:
+  image: rust:1.75 # MSRV; the test stage also runs on current stable
+  tags:
+    - k8s
+  before_script:
+    - rustc --version
+    - cargo --version
+
+variables:
+  CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
+  RUSTDOCFLAGS: "-D warnings"
+
+cache:
+  key:
+    prefix: ${CI_JOB_IMAGE}
+    files:
+      - Cargo.toml
+  paths:
+    - .cargo/
+    - target/
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+stages:
+  - check
+  - build
+  - test
+
+# stage: check ----------------------
+
+fmt:
+  stage: check
+  script:
+    - rustup component add rustfmt
+    - cargo fmt --all -- --check
+
+clippy:
+  stage: check
+  script:
+    - rustup component add clippy
+    - cargo clippy --all-targets -- -D warnings
+
+# stage: build ----------------------
+
+build:
+  stage: build
+  script:
+    - cargo build --all-targets
+    - cargo doc --no-deps
+
+# stage: test -----------------------
+
+test:
+  stage: test
+  parallel:
+    matrix:
+      - RUST_IMAGE: "rust:1.75"   # MSRV
+      - RUST_IMAGE: "rust:latest" # current stable
+  image: ${RUST_IMAGE}
+  script:
+    - cargo test --all-targets
