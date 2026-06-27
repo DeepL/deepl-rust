@@ -17,7 +17,10 @@ async fn source_languages_parse_without_formality_flag() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k:fx").server_url(server.uri()).build();
+    let client = DeepL::builder("k:fx")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     let langs = client
         .get_source_languages()
         .await
@@ -44,7 +47,10 @@ async fn target_languages_carry_the_formality_flag() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k").server_url(server.uri()).build();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     let langs = client
         .get_target_languages()
         .await
@@ -70,7 +76,10 @@ async fn usage_groups_subtypes_and_derives_limit_reached() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k").server_url(server.uri()).build();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     let usage = client.get_usage().await.expect("usage should parse");
 
     let character = usage.character.expect("character usage present");
@@ -100,7 +109,10 @@ async fn glossary_language_pairs_are_unwrapped() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k").server_url(server.uri()).build();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     let pairs = client
         .get_glossary_language_pairs()
         .await
@@ -121,7 +133,10 @@ async fn usage_auth_failure_maps_to_auth_error() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("bad").server_url(server.uri()).build();
+    let client = DeepL::builder("bad")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     let err = client
         .get_usage()
         .await

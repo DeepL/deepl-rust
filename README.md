@@ -124,9 +124,26 @@ DeepL's status codes to typed variants:
 
 ### Configuration
 
-- **Endpoint** — auto-detected from the `:fx` suffix; override with
-  `builder(key).server_url(...)`.
-- **Timeouts, proxy, TLS verification, automatic retries** — planned.
+`DeepL::new` is the zero-config constructor; `DeepL::builder` exposes the knobs
+(and returns `Result`, since e.g. a proxy URL can be invalid):
+
+```rust
+use std::time::Duration;
+
+let client = deepl::DeepL::builder("your-key:fx")
+    .timeout(Duration::from_secs(30))
+    .proxy("http://proxy.internal:8080")
+    .user_agent("my-app/1.0")
+    .build()?;
+```
+
+- **Endpoint** — auto-detected from the `:fx` suffix; override with `server_url(...)`.
+- **User-Agent** — defaults to `deepl-rust/<version>`; override with `user_agent(...)`.
+- **Timeout / proxy** — `timeout(..)`, `proxy(..)`.
+- **TLS** — `rustls` by default; `danger_accept_invalid_certs(true)` disables
+  verification (testing only).
+- **Retries** — automatic on 429/5xx with full-jitter backoff (see above).
+- **Connection pooling** — on by default; the client is cheap to clone.
 
 ## Roadmap
 

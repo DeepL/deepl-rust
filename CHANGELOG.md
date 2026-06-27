@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CustomInstruction`, and `NewCustomInstruction` types; `configured_rules` is
   kept as an opaque `serde_json::Value`.
 - `list_translation_memories` with a typed `TranslationMemory`.
+- Client configuration on `DeepLBuilder`: `timeout`, `proxy`, `user_agent`
+  (default `deepl-rust/<version>`, sent on every request), and
+  `danger_accept_invalid_certs`. New `Error::Config` for invalid configuration
+  (e.g. a malformed proxy URL).
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
@@ -63,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `translate_text` now returns a `TranslateText` request builder: call
   `.send().await`, chaining optional `.formality(..)` / `.source_lang(..)`.
   Adding future options is a SemVer-compatible change.
+- `DeepLBuilder::build` now returns `Result<DeepL, Error>` (configuration such
+  as a proxy URL can fail). `DeepL::new` is unchanged and infallible.
 
 ### Security
 

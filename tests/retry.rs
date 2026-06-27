@@ -52,7 +52,8 @@ async fn honors_retry_after_then_succeeds() {
     let client = DeepL::builder("k")
         .server_url(server.uri())
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     let out = client.translate_text(["Hello"], "DE").send().await.unwrap();
     assert_eq!(out[0].text, "Hallo");
@@ -75,7 +76,8 @@ async fn gives_up_after_max_attempts() {
     let client = DeepL::builder("k")
         .server_url(server.uri())
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     let err = client
         .translate_text(["Hello"], "DE")
@@ -100,7 +102,8 @@ async fn does_not_retry_terminal_403() {
     let client = DeepL::builder("bad")
         .server_url(server.uri())
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     let err = client
         .translate_text(["Hello"], "DE")
@@ -118,7 +121,8 @@ async fn retries_network_errors_then_gives_up() {
     let client = DeepL::builder("k")
         .server_url("http://127.0.0.1:9")
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     let err = client
         .translate_text(["Hello"], "DE")
@@ -142,7 +146,8 @@ async fn no_retry_on_first_success() {
     let client = DeepL::builder("k")
         .server_url(server.uri())
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     client.translate_text(["Hello"], "DE").send().await.unwrap();
     assert_eq!(rec.delays().len(), 0, "happy path performs no backoff");
@@ -160,7 +165,8 @@ async fn sends_redacted_key_as_auth_header() {
 
     let client = DeepL::builder("test-key:fx")
         .server_url(server.uri())
-        .build();
+        .build()
+        .unwrap();
     // Succeeds only if the exact header value reached the server.
     client.translate_text(["Hello"], "DE").send().await.unwrap();
 }
@@ -184,7 +190,8 @@ async fn retries_5xx_with_full_jitter_within_cap() {
     let client = DeepL::builder("k")
         .server_url(server.uri())
         .sleeper(Arc::new(rec.clone()))
-        .build();
+        .build()
+        .unwrap();
 
     client.translate_text(["Hello"], "DE").send().await.unwrap();
 

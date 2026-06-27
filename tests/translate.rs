@@ -19,7 +19,8 @@ async fn translate_text_round_trip() {
 
     let client = DeepL::builder("test-key:fx")
         .server_url(server.uri())
-        .build();
+        .build()
+        .unwrap();
 
     let out = client
         .translate_text(["Hello, world!"], "DE")
@@ -42,7 +43,10 @@ async fn auth_failure_maps_to_auth_error() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("bad-key").server_url(server.uri()).build();
+    let client = DeepL::builder("bad-key")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
 
     let err = client
         .translate_text(["Hello"], "DE")
@@ -68,7 +72,10 @@ async fn formality_option_is_serialized_on_the_wire() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k").server_url(server.uri()).build();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
     // Matches (and thus succeeds) only if `formality: "more"` is in the body.
     client
         .translate_text(["Hello"], "DE")

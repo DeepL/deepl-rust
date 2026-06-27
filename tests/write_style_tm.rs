@@ -70,7 +70,8 @@ async fn seed(fx: &Value) -> (MockServer, DeepL) {
     let client = DeepL::builder("k:fx")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
-        .build();
+        .build()
+        .unwrap();
     (server, client)
 }
 

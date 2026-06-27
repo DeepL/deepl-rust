@@ -52,12 +52,23 @@ pub enum Error {
     /// A local I/O failure reading the input or writing the downloaded result.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// Invalid client configuration (e.g. a malformed proxy URL, or the HTTP
+    /// client could not be built).
+    #[error("client configuration error: {0}")]
+    Config(String),
 }
 
 impl Error {
     /// Wrap a transport error, stripping the URL so it cannot leak.
     pub(crate) fn network(e: reqwest::Error) -> Self {
         Error::Network(e.without_url())
+    }
+
+    /// Wrap a client-construction error (proxy URL / TLS / builder), stripping
+    /// the URL so it cannot leak.
+    pub(crate) fn config(e: reqwest::Error) -> Self {
+        Error::Config(e.without_url().to_string())
     }
 }
 

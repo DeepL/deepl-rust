@@ -101,7 +101,8 @@ async fn seed(fx: &Fixture) -> (MockServer, DeepL) {
     let client = DeepL::builder("k:fx")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
-        .build();
+        .build()
+        .unwrap();
     (server, client)
 }
 
@@ -328,7 +329,8 @@ async fn retry_sequence_recovers() {
     let client = DeepL::builder("k")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
-        .build();
+        .build()
+        .unwrap();
     let out = client
         .translate_text(["Hello"], "DE")
         .send()

@@ -47,8 +47,14 @@ impl fmt::Debug for DeepL {
 impl DeepL {
     /// Construct a client, auto-detecting the free vs pro endpoint from the
     /// auth key (a `:fx` suffix denotes a free-tier key).
+    ///
+    /// Panics only if the underlying HTTP client cannot be constructed (e.g. the
+    /// TLS backend fails to initialize) — mirroring [`reqwest::Client::new`]. For
+    /// configurable, fallible construction use [`DeepL::builder`].
     pub fn new(auth_key: impl Into<String>) -> Self {
-        Self::builder(auth_key).build()
+        Self::builder(auth_key)
+            .build()
+            .expect("default DeepL client construction cannot fail")
     }
 
     /// Start a [`DeepLBuilder`] for finer control (base URL override, custom
@@ -961,11 +967,24 @@ struct DocumentKeyBody<'a> {
     document_key: &'a str,
 }
 
+/// The default `User-Agent` sent with every request (`deepl-rust/<version>`),
+/// overridable via [`DeepLBuilder::user_agent`].
+fn default_user_agent() -> String {
+    concat!("deepl-rust/", env!("CARGO_PKG_VERSION")).to_string()
+}
+
 /// Builder for [`DeepL`].
+///
+/// The HTTP client pools connections by default (and is shared across clones of
+/// the resulting [`DeepL`]).
 pub struct DeepLBuilder {
     auth_key: String,
     base_url: Option<String>,
     sleeper: Option<Arc<dyn Sleeper>>,
+    timeout: Option<Duration>,
+    proxy: Option<String>,
+    accept_invalid_certs: bool,
+    user_agent: Option<String>,
 }
 
 impl DeepLBuilder {
@@ -974,6 +993,10 @@ impl DeepLBuilder {
             auth_key: auth_key.into(),
             base_url: None,
             sleeper: None,
+            timeout: None,
+            proxy: None,
+            accept_invalid_certs: false,
+            user_agent: None,
         }
     }
 
@@ -990,8 +1013,37 @@ impl DeepLBuilder {
         self
     }
 
+    /// Set a total per-request timeout (applies to each attempt).
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Route requests through an HTTP/HTTPS proxy. The URL is validated when the
+    /// client is built (an invalid URL surfaces as [`Error::Config`]).
+    pub fn proxy(mut self, url: impl Into<String>) -> Self {
+        self.proxy = Some(url.into());
+        self
+    }
+
+    /// Disable TLS certificate verification. **Dangerous** — only for testing
+    /// against a server with a self-signed certificate; never in production.
+    pub fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
+        self.accept_invalid_certs = accept;
+        self
+    }
+
+    /// Override the `User-Agent` header (default: `deepl-rust/<version>`).
+    pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
+        self.user_agent = Some(user_agent.into());
+        self
+    }
+
     /// Finalize the client, resolving the base URL if one was not set.
-    pub fn build(self) -> DeepL {
+    ///
+    /// Returns [`Error::Config`] if a configured option (e.g. an invalid proxy
+    /// URL) cannot be applied.
+    pub fn build(self) -> Result<DeepL, Error> {
         let auth_key = AuthKey::new(self.auth_key);
         let base_url = self.base_url.unwrap_or_else(|| {
             if auth_key.is_free() {
@@ -1002,13 +1054,26 @@ impl DeepLBuilder {
             .to_string()
         });
 
-        DeepL {
-            http: reqwest::Client::new(),
+        let mut http = reqwest::Client::builder()
+            .user_agent(self.user_agent.unwrap_or_else(default_user_agent));
+        if let Some(timeout) = self.timeout {
+            http = http.timeout(timeout);
+        }
+        if let Some(url) = self.proxy {
+            http = http.proxy(reqwest::Proxy::all(url).map_err(Error::config)?);
+        }
+        if self.accept_invalid_certs {
+            http = http.danger_accept_invalid_certs(true);
+        }
+        let http = http.build().map_err(Error::config)?;
+
+        Ok(DeepL {
+            http,
             base_url,
             auth_key,
             sleeper: self.sleeper.unwrap_or_else(|| Arc::new(TokioSleeper)),
             policy: RetryPolicy::default(),
-        }
+        })
     }
 }
 
@@ -1020,9 +1085,16 @@ mod tests {
     fn debug_redacts_the_auth_key() {
         let client = DeepL::builder("super-secret:fx")
             .server_url("http://localhost")
-            .build();
+            .build()
+            .unwrap();
         let dbg = format!("{client:?}");
         assert!(dbg.contains("<redacted>"));
         assert!(!dbg.contains("super-secret"));
+    }
+
+    #[test]
+    fn invalid_proxy_url_is_a_config_error() {
+        let result = DeepL::builder("k:fx").proxy("not a url").build();
+        assert!(matches!(result, Err(Error::Config(_))));
     }
 }

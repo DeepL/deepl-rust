@@ -42,6 +42,7 @@ fn client(server: &MockServer) -> DeepL {
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
         .build()
+        .unwrap()
 }
 
 /// A unique temp path under the OS temp dir (the test name keeps it collision-free).
