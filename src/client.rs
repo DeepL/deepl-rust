@@ -11,10 +11,11 @@ use crate::auth::AuthKey;
 use crate::error::{map_status, Error};
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{
-    DocStatus, DocumentHandle, DocumentStatus, Formality, Glossary, GlossaryDictionary,
-    GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair, GlossaryLanguagePairs,
-    GlossaryList, Language, ModelType, SplitSentences, TagHandling, TagHandlingVersion, TextResult,
-    TranslateResponse, Usage,
+    CustomInstruction, DocStatus, DocumentHandle, DocumentStatus, Formality, Glossary,
+    GlossaryDictionary, GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair,
+    GlossaryLanguagePairs, GlossaryList, Language, ModelType, RephraseResponse, SplitSentences,
+    StyleRule, StyleRuleList, TagHandling, TagHandlingVersion, TextResult, Tone, TranslateResponse,
+    TranslationMemory, TranslationMemoryList, Usage, WriteResult, WritingStyle,
 };
 
 /// Maximum status polls before a document translation is declared timed out.
@@ -171,7 +172,7 @@ impl DeepL {
         name: impl Into<String>,
     ) -> Result<Glossary, Error> {
         let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
-        let body = RenameGlossaryRequest { name: name.into() };
+        let body = NameBody { name: name.into() };
         self.send_json(reqwest::Method::PATCH, &path, &body).await
     }
 
@@ -229,6 +230,160 @@ impl DeepL {
             ],
         )
         .await
+    }
+
+    /// Begin a rephrase ("write") request to improve `texts` in place. Chain
+    /// optional setters ([`RephraseText::target_lang`], [`writing_style`],
+    /// [`tone`]) and finish with [`RephraseText::send`].
+    ///
+    /// `writing_style` and `tone` are mutually exclusive; setting one clears the
+    /// other.
+    ///
+    /// [`writing_style`]: RephraseText::writing_style
+    /// [`tone`]: RephraseText::tone
+    pub fn rephrase_text<I, S>(&self, texts: I) -> RephraseText<'_>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        RephraseText {
+            client: self,
+            req: RephraseRequest {
+                text: texts.into_iter().map(Into::into).collect(),
+                target_lang: None,
+                writing_style: None,
+                tone: None,
+            },
+        }
+    }
+
+    /// Create a style rule list for `language`, optionally seeded with
+    /// `configured_rules` (an opaque rules object) and custom instructions.
+    pub async fn create_style_rule(
+        &self,
+        name: impl Into<String>,
+        language: impl Into<String>,
+        configured_rules: Option<serde_json::Value>,
+        custom_instructions: Vec<NewCustomInstruction>,
+    ) -> Result<StyleRule, Error> {
+        let body = CreateStyleRuleRequest {
+            name: name.into(),
+            language: language.into(),
+            configured_rules,
+            custom_instructions,
+        };
+        self.send_json(reqwest::Method::POST, "/v3/style_rules", &body)
+            .await
+    }
+
+    /// List style rule lists. With `detailed`, each carries its configured rules
+    /// and custom instructions; otherwise only metadata.
+    pub async fn list_style_rules(&self, detailed: bool) -> Result<Vec<StyleRule>, Error> {
+        let query: &[(&str, &str)] = if detailed {
+            &[("detailed", "true")]
+        } else {
+            &[]
+        };
+        let wrapper: StyleRuleList = self.get_json("/v3/style_rules", query).await?;
+        Ok(wrapper.style_rules)
+    }
+
+    /// Fetch a single style rule list (with full detail) by ID.
+    pub async fn get_style_rule(&self, style_id: impl AsRef<str>) -> Result<StyleRule, Error> {
+        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        self.get_json(&path, &[]).await
+    }
+
+    /// Rename a style rule list (a `PATCH` of just its `name`).
+    pub async fn rename_style_rule(
+        &self,
+        style_id: impl AsRef<str>,
+        name: impl Into<String>,
+    ) -> Result<StyleRule, Error> {
+        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let body = NameBody { name: name.into() };
+        self.send_json(reqwest::Method::PATCH, &path, &body).await
+    }
+
+    /// Delete a style rule list by ID.
+    pub async fn delete_style_rule(&self, style_id: impl AsRef<str>) -> Result<(), Error> {
+        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        self.send_no_content(reqwest::Method::DELETE, &path, &[])
+            .await
+    }
+
+    /// Replace all configured rules of a style rule list, returning the updated
+    /// list.
+    pub async fn replace_configured_rules(
+        &self,
+        style_id: impl AsRef<str>,
+        configured_rules: serde_json::Value,
+    ) -> Result<StyleRule, Error> {
+        let path = format!("/v3/style_rules/{}/configured_rules", style_id.as_ref());
+        let body = ConfiguredRulesRequest { configured_rules };
+        self.send_json(reqwest::Method::PUT, &path, &body).await
+    }
+
+    /// Add a custom instruction to a style rule list, returning the updated list.
+    pub async fn add_custom_instruction(
+        &self,
+        style_id: impl AsRef<str>,
+        instruction: NewCustomInstruction,
+    ) -> Result<StyleRule, Error> {
+        let path = format!("/v3/style_rules/{}/custom_instructions", style_id.as_ref());
+        self.send_json(reqwest::Method::POST, &path, &instruction)
+            .await
+    }
+
+    /// Fetch a single custom instruction by its ID.
+    pub async fn get_custom_instruction(
+        &self,
+        style_id: impl AsRef<str>,
+        instruction_id: impl AsRef<str>,
+    ) -> Result<CustomInstruction, Error> {
+        let path = format!(
+            "/v3/style_rules/{}/custom_instructions/{}",
+            style_id.as_ref(),
+            instruction_id.as_ref()
+        );
+        self.get_json(&path, &[]).await
+    }
+
+    /// Replace a custom instruction, returning the updated instruction.
+    pub async fn replace_custom_instruction(
+        &self,
+        style_id: impl AsRef<str>,
+        instruction_id: impl AsRef<str>,
+        instruction: NewCustomInstruction,
+    ) -> Result<CustomInstruction, Error> {
+        let path = format!(
+            "/v3/style_rules/{}/custom_instructions/{}",
+            style_id.as_ref(),
+            instruction_id.as_ref()
+        );
+        self.send_json(reqwest::Method::PUT, &path, &instruction)
+            .await
+    }
+
+    /// Delete a custom instruction from a style rule list.
+    pub async fn delete_custom_instruction(
+        &self,
+        style_id: impl AsRef<str>,
+        instruction_id: impl AsRef<str>,
+    ) -> Result<(), Error> {
+        let path = format!(
+            "/v3/style_rules/{}/custom_instructions/{}",
+            style_id.as_ref(),
+            instruction_id.as_ref()
+        );
+        self.send_no_content(reqwest::Method::DELETE, &path, &[])
+            .await
+    }
+
+    /// List the translation memories on the account.
+    pub async fn list_translation_memories(&self) -> Result<Vec<TranslationMemory>, Error> {
+        let wrapper: TranslationMemoryList = self.get_json("/v3/translation_memories", &[]).await?;
+        Ok(wrapper.translation_memories)
     }
 
     /// Upload a document for translation, returning the [`DocumentHandle`] used
@@ -622,6 +777,100 @@ impl TranslateText<'_> {
     }
 }
 
+/// A pending rephrase request. Add options with the chainable setters, then
+/// call [`send`](RephraseText::send).
+#[must_use = "a rephrase is only performed when you call .send().await"]
+pub struct RephraseText<'a> {
+    client: &'a DeepL,
+    req: RephraseRequest,
+}
+
+impl RephraseText<'_> {
+    /// Set the target language to rephrase into (otherwise the source language
+    /// is kept).
+    pub fn target_lang(mut self, lang: impl Into<String>) -> Self {
+        self.req.target_lang = Some(lang.into());
+        self
+    }
+
+    /// Set the writing style. Clears any [`tone`](Self::tone) (they are mutually
+    /// exclusive).
+    pub fn writing_style(mut self, style: WritingStyle) -> Self {
+        self.req.writing_style = Some(style);
+        self.req.tone = None;
+        self
+    }
+
+    /// Set the tone. Clears any [`writing_style`](Self::writing_style) (they are
+    /// mutually exclusive).
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.req.tone = Some(tone);
+        self.req.writing_style = None;
+        self
+    }
+
+    /// Perform the rephrase.
+    pub async fn send(self) -> Result<Vec<WriteResult>, Error> {
+        let client = self.client;
+        let url = format!("{}/v2/write/rephrase", client.base_url);
+        let auth = client.auth_key.header_value();
+        let req = &self.req;
+
+        let resp = execute_with_retry(client.sleeper.as_ref(), &client.policy, || {
+            client
+                .http
+                .post(url.as_str())
+                .header("Authorization", auth.as_str())
+                .json(req)
+                .send()
+        })
+        .await?;
+
+        let body: RephraseResponse = resp.json().await.map_err(Error::network)?;
+        Ok(body.improvements)
+    }
+}
+
+#[derive(Serialize)]
+struct RephraseRequest {
+    text: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    writing_style: Option<WritingStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<Tone>,
+}
+
+/// A custom instruction to add to or replace in a style rule list.
+#[derive(Serialize)]
+pub struct NewCustomInstruction {
+    /// A short human-readable label.
+    pub label: String,
+    /// The instruction text applied during translation.
+    pub prompt: String,
+    /// The source language the instruction applies to, if scoped to one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_language: Option<String>,
+}
+
+/// Body of `POST /v3/style_rules`.
+#[derive(Serialize)]
+struct CreateStyleRuleRequest {
+    name: String,
+    language: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    configured_rules: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    custom_instructions: Vec<NewCustomInstruction>,
+}
+
+/// Body of `PUT /v3/style_rules/{id}/configured_rules`.
+#[derive(Serialize)]
+struct ConfiguredRulesRequest {
+    configured_rules: serde_json::Value,
+}
+
 #[derive(Serialize)]
 struct TranslateRequest {
     text: Vec<String>,
@@ -673,9 +922,9 @@ struct CreateGlossaryRequest {
     dictionaries: Vec<GlossaryDictionary>,
 }
 
-/// Body of the rename `PATCH /v3/glossaries/{id}`.
+/// Body of the name-only updates: the glossary and style-rule rename `PATCH`es.
 #[derive(Serialize)]
-struct RenameGlossaryRequest {
+struct NameBody {
     name: String,
 }
 

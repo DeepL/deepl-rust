@@ -5,9 +5,9 @@ Translate text (and, as the library matures, documents, glossaries, and more)
 between any of the languages DeepL supports.
 
 > **Status: early development.** Aims for parity with the official DeepL SDK
-> family (Python/Node/Ruby/PHP/.NET). Text translation, document translation,
-> and multilingual glossaries are implemented — see [Roadmap](#roadmap). Not yet
-> published to crates.io.
+> family (Python/Node/Ruby/PHP/.NET). Text and document translation,
+> multilingual glossaries, text improvement (write/rephrase), and style rules
+> are implemented — see [Roadmap](#roadmap). Not yet published to crates.io.
 
 ## Getting an authentication key
 
@@ -65,6 +65,20 @@ let usage = client.get_usage().await?;
 if usage.any_limit_reached() {
     eprintln!("a usage limit has been reached this billing period");
 }
+```
+
+### Improving text (write/rephrase)
+
+```rust
+use deepl::WritingStyle;
+
+let improved = client
+    .rephrase_text(["How are you?"])
+    .target_lang("EN-US")
+    .writing_style(WritingStyle::Business) // or .tone(Tone::Confident)
+    .send()
+    .await?;
+println!("{}", improved[0].text);
 ```
 
 ### Glossaries
@@ -125,7 +139,7 @@ The target scope matches the official SDKs.
 | List languages / usage | ✅ implemented |
 | Document translation | ✅ implemented |
 | Glossaries (v3 multilingual) | ✅ implemented |
-| Write / rephrase, style rules, TM list | 🚧 planned |
+| Write / rephrase, style rules, TM list | ✅ implemented |
 | Realtime voice, admin, glossary v2 | ⛔ out of scope |
 
 ## Issues

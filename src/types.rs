@@ -190,6 +190,144 @@ pub(crate) struct GlossaryEntriesResponse {
     pub dictionaries: Vec<GlossaryDictionary>,
 }
 
+/// The desired register of a rephrased text (the `writing_style` option of
+/// `rephrase_text`). Mutually exclusive with [`Tone`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WritingStyle {
+    /// The default style for the target language.
+    Default,
+    /// Plain, easy-to-read language.
+    Simple,
+    /// Professional, business-appropriate language.
+    Business,
+    /// Formal, academic language.
+    Academic,
+    /// Relaxed, informal language.
+    Casual,
+    /// Prefer the simple style, but don't fail if unsupported.
+    PreferSimple,
+    /// Prefer the business style, but don't fail if unsupported.
+    PreferBusiness,
+    /// Prefer the academic style, but don't fail if unsupported.
+    PreferAcademic,
+    /// Prefer the casual style, but don't fail if unsupported.
+    PreferCasual,
+}
+
+/// The desired tone of a rephrased text (the `tone` option of `rephrase_text`).
+/// Mutually exclusive with [`WritingStyle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// The default tone for the target language.
+    Default,
+    /// Eager and energetic.
+    Enthusiastic,
+    /// Warm and approachable.
+    Friendly,
+    /// Assertive and self-assured.
+    Confident,
+    /// Tactful and measured.
+    Diplomatic,
+    /// Prefer the enthusiastic tone, but don't fail if unsupported.
+    PreferEnthusiastic,
+    /// Prefer the friendly tone, but don't fail if unsupported.
+    PreferFriendly,
+    /// Prefer the confident tone, but don't fail if unsupported.
+    PreferConfident,
+    /// Prefer the diplomatic tone, but don't fail if unsupported.
+    PreferDiplomatic,
+}
+
+/// A single improved text from `POST /v2/write/rephrase`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WriteResult {
+    /// The improved text.
+    pub text: String,
+    /// The source language DeepL detected for the input.
+    #[serde(rename = "detected_source_language")]
+    pub detected_source_lang: String,
+    /// The target language the text was improved into.
+    pub target_language: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RephraseResponse {
+    pub improvements: Vec<WriteResult>,
+}
+
+/// A custom instruction within a style rule list: a free-text directive (with
+/// an optional source language) that supplements the configured rules.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CustomInstruction {
+    /// The server-assigned instruction ID.
+    pub id: String,
+    /// A short human-readable label.
+    pub label: String,
+    /// The instruction text applied during translation.
+    pub prompt: String,
+    /// The source language the instruction applies to, if scoped to one.
+    #[serde(default)]
+    pub source_language: Option<String>,
+}
+
+/// A style rule list (`/v3/style_rules`): named, per-language formatting and
+/// spelling conventions plus optional [`CustomInstruction`]s.
+///
+/// `configured_rules` is an open, server-defined vocabulary, kept as an opaque
+/// JSON object rather than typed. `configured_rules` and `custom_instructions`
+/// are present on detail responses but omitted from a non-detailed list.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StyleRule {
+    /// The style rule list ID (a UUID; the `style_id` used by `translate_text`).
+    pub style_id: String,
+    /// The human-readable name.
+    pub name: String,
+    /// The language the rules apply to.
+    pub language: String,
+    /// A monotonically increasing revision counter.
+    pub version: u64,
+    /// The ISO-8601 creation timestamp.
+    pub creation_time: String,
+    /// The ISO-8601 last-update timestamp.
+    pub updated_time: String,
+    /// The configured rules, as an opaque object (detail responses only).
+    #[serde(default)]
+    pub configured_rules: Option<serde_json::Value>,
+    /// The custom instructions (detail responses only).
+    #[serde(default)]
+    pub custom_instructions: Option<Vec<CustomInstruction>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StyleRuleList {
+    pub style_rules: Vec<StyleRule>,
+}
+
+/// A translation memory, as returned by `GET /v3/translation_memories`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TranslationMemory {
+    /// The translation-memory ID (the `translation_memory_id` used by
+    /// `translate_text`).
+    pub translation_memory_id: String,
+    /// The human-readable name.
+    pub name: String,
+    /// The single source language.
+    pub source_language: String,
+    /// The target languages the memory covers.
+    #[serde(default)]
+    pub target_languages: Vec<String>,
+    /// The number of segments stored.
+    #[serde(default)]
+    pub segment_count: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TranslationMemoryList {
+    pub translation_memories: Vec<TranslationMemory>,
+}
+
 /// Identifies an in-progress document translation. Both fields are needed to
 /// poll status or download the result; the key is returned only once (at
 /// upload), so it is retained in [`crate::Error::Document`] on failure for

@@ -38,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `replace_glossary_dictionary`, and `delete_glossary_dictionary`. New typed
   `Glossary`, `GlossaryDictionary`, `GlossaryDictionaryInfo`, and
   `EntriesFormat` (`Tsv`/`Csv`) DTOs.
+- Text improvement: `rephrase_text` returns a `RephraseText` builder
+  (`target_lang`, `writing_style`, `tone`; the latter two mutually exclusive),
+  resolving to typed `WriteResult`s. New `WritingStyle` and `Tone` enums.
+- Style rule lists (v3): `create_style_rule`, `list_style_rules` (with
+  `detailed`), `get_style_rule`, `rename_style_rule`, `delete_style_rule`,
+  `replace_configured_rules`, and custom-instruction CRUD
+  (`add_custom_instruction`, `get_custom_instruction`,
+  `replace_custom_instruction`, `delete_custom_instruction`). New `StyleRule`,
+  `CustomInstruction`, and `NewCustomInstruction` types; `configured_rules` is
+  kept as an opaque `serde_json::Value`.
+- `list_translation_memories` with a typed `TranslationMemory`.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
