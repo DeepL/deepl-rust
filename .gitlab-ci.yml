@@ -8,7 +8,7 @@
 # in place, this can `include` the per-SDK config like the other SDKs; until
 # then it runs standalone so it has no cross-project merge dependency.
 default:
-  image: rust:1.75 # MSRV; the test stage also runs on current stable
+  image: rust:latest
   tags:
     - k8s
   before_script:
@@ -53,6 +53,15 @@ clippy:
     - rustup component add clippy
     - cargo clippy --all-targets -- -D warnings
 
+# MSRV: the minimum rustc a *consumer* needs to build the library. Checks the
+# lib only — dev-dependencies (e.g. wiremock) track newer rustc and are not
+# consumer-facing, so they don't constrain the MSRV.
+msrv:
+  stage: check
+  image: rust:1.86
+  script:
+    - cargo check --lib
+
 # stage: build ----------------------
 
 build:
@@ -65,10 +74,5 @@ build:
 
 test:
   stage: test
-  parallel:
-    matrix:
-      - RUST_IMAGE: "rust:1.75"   # MSRV
-      - RUST_IMAGE: "rust:latest" # current stable
-  image: ${RUST_IMAGE}
   script:
     - cargo test --all-targets
