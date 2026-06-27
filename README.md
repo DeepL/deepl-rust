@@ -49,10 +49,11 @@ async fn main() -> Result<(), deepl::Error> {
 }
 ```
 
-Point the client at a mock or on-prem server with the builder:
+Point the client at a mock or on-prem server with the builder (`build()` returns
+`Result`, since options like a proxy URL can be invalid):
 
 ```rust
-let client = deepl::DeepL::builder("your-key").server_url("http://localhost:3000").build();
+let client = deepl::DeepL::builder("your-key").server_url("http://localhost:3000").build()?;
 ```
 
 ### Languages and usage
@@ -123,6 +124,7 @@ DeepL's status codes to typed variants:
 | `Error::Network(_)` | transport-level failure |
 | `Error::Document { handle, message }` | document translation failed; handle retained for recovery |
 | `Error::Io(_)` | local file read/write failure (document APIs) |
+| `Error::Config(_)` | invalid client configuration (e.g. a malformed proxy URL) |
 
 ### Configuration
 

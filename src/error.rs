@@ -8,8 +8,11 @@ const MAX_ERROR_BODY: usize = 200;
 
 /// Errors surfaced by the DeepL client.
 ///
-/// Covers the transport plus the auth/quota/rate-limit cases reachable from
-/// `translate_text`. Validation and document-handle variants are planned.
+/// Covers the auth/rate-limit/quota status codes (403/429/456), any other
+/// non-success response ([`Error::Api`]), transport failures
+/// ([`Error::Network`]), a failed/timed-out document translation carrying its
+/// handle for recovery ([`Error::Document`]), local I/O ([`Error::Io`]), and
+/// invalid client configuration ([`Error::Config`]).
 #[derive(Debug, Error)]
 pub enum Error {
     /// 403 — the auth key was rejected.
