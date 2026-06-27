@@ -2,8 +2,7 @@
 
 ## Overview
 
-Async-first Rust client library for the DeepL API, targeting parity with the
-official DeepL SDK family.
+Async-first Rust client library for the DeepL API.
 
 Scope (in): translate, languages, usage, write/rephrase, document translation,
 glossaries v3, style rules, TM list. Out: realtime voice, admin, glossary v2.

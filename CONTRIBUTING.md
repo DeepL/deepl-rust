@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for your interest in contributing! This document mirrors the
-contribution model of the official DeepL SDKs.
+Thanks for your interest in contributing! This document follows the same
+contribution model as DeepL's other SDKs.
 
 ## Code of Conduct
 

@@ -1,7 +1,6 @@
 # deepl-rust
 
-An async-first Rust client for the [DeepL API](https://developers.deepl.com),
-with parity to the official DeepL SDK family (Python, Node, Ruby, PHP, .NET).
+An async-first Rust client for the [DeepL API](https://developers.deepl.com).
 
 ## Features
 
