@@ -267,23 +267,25 @@ impl DeepL {
         }
     }
 
-    /// Create a style rule list for `language`, optionally seeded with
-    /// `configured_rules` (an opaque rules object) and custom instructions.
-    pub async fn create_style_rule(
+    /// Begin creating a style rule list for `language`. Chain optional setters
+    /// ([`CreateStyleRule::configured_rules`],
+    /// [`CreateStyleRule::custom_instructions`]) and finish with
+    /// [`CreateStyleRule::send`]. New optional parameters are added as setters,
+    /// keeping additions SemVer-compatible.
+    pub fn create_style_rule(
         &self,
         name: impl Into<String>,
         language: impl Into<String>,
-        configured_rules: Option<serde_json::Value>,
-        custom_instructions: Vec<NewCustomInstruction>,
-    ) -> Result<StyleRule, Error> {
-        let body = CreateStyleRuleRequest {
-            name: name.into(),
-            language: language.into(),
-            configured_rules,
-            custom_instructions,
-        };
-        self.send_json(reqwest::Method::POST, "/v3/style_rules", &body)
-            .await
+    ) -> CreateStyleRule<'_> {
+        CreateStyleRule {
+            client: self,
+            req: CreateStyleRuleRequest {
+                name: name.into(),
+                language: language.into(),
+                configured_rules: None,
+                custom_instructions: Vec::new(),
+            },
+        }
     }
 
     /// List style rule lists. With `detailed`, each carries its configured rules
@@ -679,14 +681,17 @@ impl TranslateText<'_> {
     }
 
     /// Use a single glossary. Requires [`source_lang`](Self::source_lang) to be
-    /// set; mutually exclusive with [`glossary_ids`](Self::glossary_ids).
+    /// set — DeepL rejects a glossary translation with an auto-detected source
+    /// (surfaced as [`Error::Api`]); mutually exclusive with
+    /// [`glossary_ids`](Self::glossary_ids).
     pub fn glossary_id(mut self, id: impl Into<String>) -> Self {
         self.req.glossary_id = Some(id.into());
         self
     }
 
-    /// Use up to five glossaries. Requires [`source_lang`](Self::source_lang);
-    /// mutually exclusive with [`glossary_id`](Self::glossary_id).
+    /// Use up to five glossaries. Requires [`source_lang`](Self::source_lang)
+    /// (see [`glossary_id`](Self::glossary_id)); mutually exclusive with
+    /// [`glossary_id`](Self::glossary_id).
     pub fn glossary_ids<I, S>(mut self, ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -871,6 +876,38 @@ pub struct NewCustomInstruction {
     /// The source language the instruction applies to, if scoped to one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_language: Option<String>,
+}
+
+/// A pending style-rule-list creation. Add options with the chainable setters,
+/// then call [`send`](CreateStyleRule::send).
+#[must_use = "a style rule list is only created when you call .send().await"]
+pub struct CreateStyleRule<'a> {
+    client: &'a DeepL,
+    req: CreateStyleRuleRequest,
+}
+
+impl CreateStyleRule<'_> {
+    /// Seed the list with an opaque `configured_rules` object.
+    pub fn configured_rules(mut self, rules: serde_json::Value) -> Self {
+        self.req.configured_rules = Some(rules);
+        self
+    }
+
+    /// Seed the list with custom instructions.
+    pub fn custom_instructions<I>(mut self, instructions: I) -> Self
+    where
+        I: IntoIterator<Item = NewCustomInstruction>,
+    {
+        self.req.custom_instructions = instructions.into_iter().collect();
+        self
+    }
+
+    /// Create the style rule list.
+    pub async fn send(self) -> Result<StyleRule, Error> {
+        self.client
+            .send_json(reqwest::Method::POST, "/v3/style_rules", &self.req)
+            .await
+    }
 }
 
 /// Body of `POST /v3/style_rules`.

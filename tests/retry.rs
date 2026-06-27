@@ -115,6 +115,69 @@ async fn does_not_retry_terminal_403() {
 }
 
 #[tokio::test]
+async fn does_not_retry_terminal_456() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/translate"))
+        .respond_with(ResponseTemplate::new(456))
+        .mount(&server)
+        .await;
+
+    let rec = RecordingSleeper::default();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .sleeper(Arc::new(rec.clone()))
+        .build()
+        .unwrap();
+
+    let err = client
+        .translate_text(["Hello"], "DE")
+        .send()
+        .await
+        .unwrap_err();
+    assert!(matches!(err, deepl::Error::Quota));
+    assert_eq!(rec.delays().len(), 0, "456 (quota) is terminal — no retry");
+}
+
+#[tokio::test]
+async fn honors_http_date_retry_after() {
+    // Retry-After may be an HTTP-date instead of a delay-in-seconds; the client
+    // must parse it relative to now and honor it.
+    let server = MockServer::start().await;
+    let when = std::time::SystemTime::now() + Duration::from_secs(5);
+    let http_date = httpdate::fmt_http_date(when);
+    Mock::given(method("POST"))
+        .and(path("/v2/translate"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", http_date.as_str()))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/translate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_body()))
+        .mount(&server)
+        .await;
+
+    let rec = RecordingSleeper::default();
+    let client = DeepL::builder("k")
+        .server_url(server.uri())
+        .sleeper(Arc::new(rec.clone()))
+        .build()
+        .unwrap();
+
+    client.translate_text(["Hello"], "DE").send().await.unwrap();
+
+    let delays = rec.delays();
+    assert_eq!(delays.len(), 1, "exactly one retry");
+    // ~5s ahead (HTTP-date has 1s resolution; allow for sub-second elapsed).
+    assert!(
+        delays[0] >= Duration::from_secs(3) && delays[0] <= Duration::from_secs(6),
+        "HTTP-date Retry-After honored, got {:?}",
+        delays[0]
+    );
+}
+
+#[tokio::test]
 async fn retries_network_errors_then_gives_up() {
     // Point at a closed loopback port: every attempt is a connection error.
     let rec = RecordingSleeper::default();

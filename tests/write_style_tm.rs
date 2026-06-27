@@ -111,12 +111,9 @@ async fn create_style_rule_serializes_and_decodes() {
     let idx = fixtures();
     let (_s, client) = seed(&fixture(&idx, "style_rule_create")).await;
     let rule = client
-        .create_style_rule(
-            "My Style",
-            "en",
-            Some(json!({"spelling-and-grammar-v2": {}})),
-            vec![],
-        )
+        .create_style_rule("My Style", "en")
+        .configured_rules(json!({"spelling-and-grammar-v2": {}}))
+        .send()
         .await
         .expect("create body must serialize exactly and the response decode");
     assert_eq!(rule.style_id, STYLE_ID);

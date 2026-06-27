@@ -24,7 +24,8 @@ mod retry;
 mod types;
 
 pub use client::{
-    DeepL, DeepLBuilder, DocumentUpload, NewCustomInstruction, RephraseText, TranslateText,
+    CreateStyleRule, DeepL, DeepLBuilder, DocumentUpload, NewCustomInstruction, RephraseText,
+    TranslateText,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};

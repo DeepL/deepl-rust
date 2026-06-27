@@ -170,6 +170,38 @@ async fn document_error_carries_the_handle() {
 }
 
 #[tokio::test]
+async fn download_streams_a_large_body_to_disk() {
+    // Guards the bounded-memory streaming contract: a >=1MB result must download
+    // intact (the body is streamed chunk-by-chunk to the file, never buffered
+    // whole). Mirrors the Haskell SDK's >=1MB fakeBodyReader test.
+    let server = MockServer::start().await;
+    let big = "a".repeat(1_500_000); // 1.5 MB
+    Mock::given(method("POST"))
+        .and(path("/v2/document/doc-1234567890/result"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(big.clone()))
+        .mount(&server)
+        .await;
+
+    let handle = deepl::DocumentHandle {
+        document_id: "doc-1234567890".to_string(),
+        document_key: "key-abcdef0123456789".to_string(),
+    };
+    let output = temp_path("large-output.bin");
+    client(&server)
+        .download_document(&handle, &output)
+        .await
+        .expect("large download should stream to disk");
+
+    let written = std::fs::metadata(&output).unwrap().len();
+    assert_eq!(
+        written,
+        big.len() as u64,
+        "the full 1.5MB body must be written"
+    );
+    let _ = std::fs::remove_file(&output);
+}
+
+#[tokio::test]
 async fn upload_is_not_retried_on_429() {
     // Billing safety: a document is billed on acceptance, so a retried upload
     // could double-bill. A 429 on upload must surface immediately, with exactly

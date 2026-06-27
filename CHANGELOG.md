@@ -41,8 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text improvement: `rephrase_text` returns a `RephraseText` builder
   (`target_lang`, `writing_style`, `tone`; the latter two mutually exclusive),
   resolving to typed `WriteResult`s. New `WritingStyle` and `Tone` enums.
-- Style rule lists (v3): `create_style_rule`, `list_style_rules` (with
-  `detailed`), `get_style_rule`, `rename_style_rule`, `delete_style_rule`,
+- Style rule lists (v3): `create_style_rule` (a `CreateStyleRule` request
+  builder — chain `.configured_rules(..)` / `.custom_instructions(..)` then
+  `.send()`, so new optional params stay SemVer-compatible), `list_style_rules`
+  (with `detailed`), `get_style_rule`, `rename_style_rule`, `delete_style_rule`,
   `replace_configured_rules`, and custom-instruction CRUD
   (`add_custom_instruction`, `get_custom_instruction`,
   `replace_custom_instruction`, `delete_custom_instruction`). New `StyleRule`,

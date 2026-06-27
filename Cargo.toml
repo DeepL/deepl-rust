@@ -27,6 +27,7 @@ httpdate = "1"
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 wiremock = "0.6"
+httpdate = "1"
 
 [features]
 default = ["rustls-tls"]
