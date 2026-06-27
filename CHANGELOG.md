@@ -75,3 +75,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Auth key wrapped in a redacting type — never appears in `Debug`/`Display` or
   error output, even if an enclosing type derives `Debug`.
+- `DocumentHandle`'s `Debug` redacts `document_key` (a bearer credential that
+  authorizes download); the field is retained for recovery but never printed,
+  including via `Error::Document`'s derived `Debug`. `document_id` stays visible.

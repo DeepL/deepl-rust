@@ -142,7 +142,7 @@ async fn document_error_carries_the_handle() {
         .await
         .expect_err("an errored document must surface as an error");
 
-    match err {
+    match &err {
         deepl::Error::Document { handle, message } => {
             assert_eq!(handle.document_id, "doc-1234567890");
             assert_eq!(handle.document_key, "key-abcdef0123456789");
@@ -150,6 +150,19 @@ async fn document_error_carries_the_handle() {
         }
         other => panic!("expected Error::Document, got {other:?}"),
     }
+
+    // The document_key is a bearer credential: Debug must redact it (even though
+    // the handle is retained in the error for recovery).
+    let debug = format!("{err:?}");
+    assert!(
+        !debug.contains("key-abcdef0123456789"),
+        "document_key leaked: {debug}"
+    );
+    assert!(debug.contains("<redacted>"));
+    assert!(
+        debug.contains("doc-1234567890"),
+        "document_id should stay visible"
+    );
 
     // The output file must not have been created on failure.
     assert!(!output.exists());

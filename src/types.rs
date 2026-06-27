@@ -332,12 +332,25 @@ pub(crate) struct TranslationMemoryList {
 /// poll status or download the result; the key is returned only once (at
 /// upload), so it is retained in [`crate::Error::Document`] on failure for
 /// recovery.
-#[derive(Debug, Clone, Deserialize)]
+///
+/// `document_key` is a bearer credential (it authorizes downloading the
+/// translated document), so [`Debug`] redacts it — it never appears in logs or
+/// error output even though [`crate::Error::Document`] derives `Debug`.
+#[derive(Clone, Deserialize)]
 pub struct DocumentHandle {
     /// The server-assigned document ID.
     pub document_id: String,
     /// The document key, required (with the ID) to poll and download.
     pub document_key: String,
+}
+
+impl std::fmt::Debug for DocumentHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DocumentHandle")
+            .field("document_id", &self.document_id)
+            .field("document_key", &"<redacted>")
+            .finish()
+    }
 }
 
 /// The lifecycle state of a document translation.
