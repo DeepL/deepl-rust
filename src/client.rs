@@ -967,10 +967,14 @@ struct DocumentKeyBody<'a> {
     document_key: &'a str,
 }
 
-/// The default `User-Agent` sent with every request (`deepl-rust/<version>`),
-/// overridable via [`DeepLBuilder::user_agent`].
-fn default_user_agent() -> String {
-    concat!("deepl-rust/", env!("CARGO_PKG_VERSION")).to_string()
+/// The bare library token of the `User-Agent` (`deepl-rust/<version>`).
+const USER_AGENT_BASE: &str = concat!("deepl-rust/", env!("CARGO_PKG_VERSION"));
+
+/// The platform-info suffix appended to the default `User-Agent` (e.g.
+/// `(macos; aarch64)`), unless disabled via
+/// [`DeepLBuilder::send_platform_info`].
+fn platform_info() -> String {
+    format!("({}; {})", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 /// Builder for [`DeepL`].
@@ -985,6 +989,7 @@ pub struct DeepLBuilder {
     proxy: Option<String>,
     accept_invalid_certs: bool,
     user_agent: Option<String>,
+    send_platform_info: bool,
 }
 
 impl DeepLBuilder {
@@ -997,6 +1002,7 @@ impl DeepLBuilder {
             proxy: None,
             accept_invalid_certs: false,
             user_agent: None,
+            send_platform_info: true,
         }
     }
 
@@ -1033,9 +1039,19 @@ impl DeepLBuilder {
         self
     }
 
-    /// Override the `User-Agent` header (default: `deepl-rust/<version>`).
+    /// Override the `User-Agent` header entirely (suppresses the default token
+    /// and platform info).
     pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
         self.user_agent = Some(user_agent.into());
+        self
+    }
+
+    /// Whether the default `User-Agent` appends platform info (OS and
+    /// architecture, e.g. `deepl-rust/<version> (macos; aarch64)`). Defaults to
+    /// `true`; set `false` to send only `deepl-rust/<version>`. Ignored when a
+    /// full [`user_agent`](Self::user_agent) override is set.
+    pub fn send_platform_info(mut self, send: bool) -> Self {
+        self.send_platform_info = send;
         self
     }
 
@@ -1054,8 +1070,14 @@ impl DeepLBuilder {
             .to_string()
         });
 
-        let mut http = reqwest::Client::builder()
-            .user_agent(self.user_agent.unwrap_or_else(default_user_agent));
+        let user_agent = self.user_agent.unwrap_or_else(|| {
+            if self.send_platform_info {
+                format!("{USER_AGENT_BASE} {}", platform_info())
+            } else {
+                USER_AGENT_BASE.to_string()
+            }
+        });
+        let mut http = reqwest::Client::builder().user_agent(user_agent);
         if let Some(timeout) = self.timeout {
             http = http.timeout(timeout);
         }

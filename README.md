@@ -140,7 +140,9 @@ let client = deepl::DeepL::builder("your-key:fx")
 ```
 
 - **Endpoint** — auto-detected from the `:fx` suffix; override with `server_url(...)`.
-- **User-Agent** — defaults to `deepl-rust/<version>`; override with `user_agent(...)`.
+- **User-Agent** — defaults to `deepl-rust/<version> (<os>; <arch>)`;
+  `send_platform_info(false)` drops the `(os; arch)` suffix, or `user_agent(..)`
+  overrides it entirely.
 - **Timeout / proxy** — `timeout(..)`, `proxy(..)`.
 - **TLS** — `rustls` by default; `danger_accept_invalid_certs(true)` disables
   verification (testing only).

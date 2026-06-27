@@ -6,7 +6,7 @@
 
 use deepl::DeepL;
 use serde_json::json;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{header, header_regex, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn usage_body() -> serde_json::Value {
@@ -14,12 +14,15 @@ fn usage_body() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn default_user_agent_is_sent() {
+async fn default_user_agent_carries_platform_info() {
     let server = MockServer::start().await;
-    let expected = format!("deepl-rust/{}", env!("CARGO_PKG_VERSION"));
+    // deepl-rust/<version> (<os>; <arch>) — like deepl-cli's `deepl-cli/<v> node/<v>`.
     Mock::given(method("GET"))
         .and(path("/v2/usage"))
-        .and(header("user-agent", expected.as_str()))
+        .and(header_regex(
+            "user-agent",
+            r"^deepl-rust/[0-9.]+ \(.+; .+\)$",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(usage_body()))
         .mount(&server)
         .await;
@@ -31,7 +34,29 @@ async fn default_user_agent_is_sent() {
     client
         .get_usage()
         .await
-        .expect("the default deepl-rust User-Agent must be sent");
+        .expect("the default User-Agent must carry platform info");
+}
+
+#[tokio::test]
+async fn platform_info_can_be_disabled() {
+    let server = MockServer::start().await;
+    let bare = format!("deepl-rust/{}", env!("CARGO_PKG_VERSION"));
+    Mock::given(method("GET"))
+        .and(path("/v2/usage"))
+        .and(header("user-agent", bare.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(usage_body()))
+        .mount(&server)
+        .await;
+
+    let client = DeepL::builder("k:fx")
+        .server_url(server.uri())
+        .send_platform_info(false)
+        .build()
+        .unwrap();
+    client
+        .get_usage()
+        .await
+        .expect("send_platform_info(false) must send only deepl-rust/<version>");
 }
 
 #[tokio::test]
