@@ -5,8 +5,9 @@ Translate text (and, as the library matures, documents, glossaries, and more)
 between any of the languages DeepL supports.
 
 > **Status: early development.** Aims for parity with the official DeepL SDK
-> family (Python/Node/Ruby/PHP/.NET). Currently only text translation is
-> implemented — see [Roadmap](#roadmap). Not yet published to crates.io.
+> family (Python/Node/Ruby/PHP/.NET). Text translation, document translation,
+> and multilingual glossaries are implemented — see [Roadmap](#roadmap). Not yet
+> published to crates.io.
 
 ## Getting an authentication key
 
@@ -66,6 +67,32 @@ if usage.any_limit_reached() {
 }
 ```
 
+### Glossaries
+
+Glossaries are multilingual (v3): one glossary holds a dictionary per language
+direction, each supplied as TSV or CSV.
+
+```rust
+use deepl::{EntriesFormat, GlossaryDictionary};
+
+let glossary = client
+    .create_glossary(
+        "My Glossary",
+        vec![GlossaryDictionary {
+            source_lang: "en".into(),
+            target_lang: "de".into(),
+            entries: "Hello\tGuten Tag".into(),
+            entries_format: EntriesFormat::Tsv,
+        }],
+    )
+    .await?;
+
+let entries = client.get_glossary_entries(&glossary.glossary_id, "en", "de").await?;
+println!("{}", entries.entries);
+
+client.delete_glossary(&glossary.glossary_id).await?;
+```
+
 ### Exceptions
 
 All fallible operations return `Result<T, deepl::Error>`. The error enum maps
@@ -97,7 +124,7 @@ The target scope matches the official SDKs.
 | Translate text — full options (formality, glossary, context, model, tags) | ✅ implemented |
 | List languages / usage | ✅ implemented |
 | Document translation | ✅ implemented |
-| Glossaries (v3 multilingual) | 🚧 planned |
+| Glossaries (v3 multilingual) | ✅ implemented |
 | Write / rephrase, style rules, TM list | 🚧 planned |
 | Realtime voice, admin, glossary v2 | ⛔ out of scope |
 

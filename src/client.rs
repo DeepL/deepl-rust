@@ -11,9 +11,10 @@ use crate::auth::AuthKey;
 use crate::error::{map_status, Error};
 use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
 use crate::types::{
-    DocStatus, DocumentHandle, DocumentStatus, Formality, GlossaryLanguagePair,
-    GlossaryLanguagePairs, Language, ModelType, SplitSentences, TagHandling, TagHandlingVersion,
-    TextResult, TranslateResponse, Usage,
+    DocStatus, DocumentHandle, DocumentStatus, Formality, Glossary, GlossaryDictionary,
+    GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair, GlossaryLanguagePairs,
+    GlossaryList, Language, ModelType, SplitSentences, TagHandling, TagHandlingVersion, TextResult,
+    TranslateResponse, Usage,
 };
 
 /// Maximum status polls before a document translation is declared timed out.
@@ -125,6 +126,109 @@ impl DeepL {
         let wrapper: GlossaryLanguagePairs =
             self.get_json("/v2/glossary-language-pairs", &[]).await?;
         Ok(wrapper.supported_languages)
+    }
+
+    /// Create a multilingual (v3) glossary from one or more dictionaries.
+    ///
+    /// Each [`GlossaryDictionary`] carries its entries inline; supply them as
+    /// TSV or CSV via [`EntriesFormat`](crate::EntriesFormat).
+    pub async fn create_glossary(
+        &self,
+        name: impl Into<String>,
+        dictionaries: Vec<GlossaryDictionary>,
+    ) -> Result<Glossary, Error> {
+        let body = CreateGlossaryRequest {
+            name: name.into(),
+            dictionaries,
+        };
+        self.send_json(reqwest::Method::POST, "/v3/glossaries", &body)
+            .await
+    }
+
+    /// List all glossaries and their metadata (without entries).
+    pub async fn list_glossaries(&self) -> Result<Vec<Glossary>, Error> {
+        let wrapper: GlossaryList = self.get_json("/v3/glossaries", &[]).await?;
+        Ok(wrapper.glossaries)
+    }
+
+    /// Fetch a single glossary's metadata by ID.
+    pub async fn get_glossary(&self, glossary_id: impl AsRef<str>) -> Result<Glossary, Error> {
+        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        self.get_json(&path, &[]).await
+    }
+
+    /// Delete a glossary by ID.
+    pub async fn delete_glossary(&self, glossary_id: impl AsRef<str>) -> Result<(), Error> {
+        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        self.send_no_content(reqwest::Method::DELETE, &path, &[])
+            .await
+    }
+
+    /// Rename a glossary (a `PATCH` of just its `name`).
+    pub async fn rename_glossary(
+        &self,
+        glossary_id: impl AsRef<str>,
+        name: impl Into<String>,
+    ) -> Result<Glossary, Error> {
+        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let body = RenameGlossaryRequest { name: name.into() };
+        self.send_json(reqwest::Method::PATCH, &path, &body).await
+    }
+
+    /// Fetch the entries of one glossary dictionary, identified by its language
+    /// pair. The returned [`GlossaryDictionary`] carries the entries as a TSV
+    /// string.
+    pub async fn get_glossary_entries(
+        &self,
+        glossary_id: impl AsRef<str>,
+        source_lang: impl AsRef<str>,
+        target_lang: impl AsRef<str>,
+    ) -> Result<GlossaryDictionary, Error> {
+        let path = format!("/v3/glossaries/{}/entries", glossary_id.as_ref());
+        let wrapper: GlossaryEntriesResponse = self
+            .get_json(
+                &path,
+                &[
+                    ("source_lang", source_lang.as_ref()),
+                    ("target_lang", target_lang.as_ref()),
+                ],
+            )
+            .await?;
+        wrapper.dictionaries.into_iter().next().ok_or(Error::Api {
+            status: 200,
+            body: "glossary entries response contained no dictionary".to_string(),
+        })
+    }
+
+    /// Create or replace the dictionary for one language pair in a glossary,
+    /// returning its updated [`GlossaryDictionaryInfo`].
+    pub async fn replace_glossary_dictionary(
+        &self,
+        glossary_id: impl AsRef<str>,
+        dictionary: GlossaryDictionary,
+    ) -> Result<GlossaryDictionaryInfo, Error> {
+        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        self.send_json(reqwest::Method::PUT, &path, &dictionary)
+            .await
+    }
+
+    /// Delete the dictionary for one language pair from a glossary.
+    pub async fn delete_glossary_dictionary(
+        &self,
+        glossary_id: impl AsRef<str>,
+        source_lang: impl AsRef<str>,
+        target_lang: impl AsRef<str>,
+    ) -> Result<(), Error> {
+        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        self.send_no_content(
+            reqwest::Method::DELETE,
+            &path,
+            &[
+                ("source_lang", source_lang.as_ref()),
+                ("target_lang", target_lang.as_ref()),
+            ],
+        )
+        .await
     }
 
     /// Upload a document for translation, returning the [`DocumentHandle`] used
@@ -298,6 +402,49 @@ impl DeepL {
         })
         .await?;
         resp.json().await.map_err(Error::network)
+    }
+
+    /// Send an authenticated request with a JSON `body` through the retry core
+    /// and deserialize the JSON response. The glossary mutations routed here are
+    /// idempotent by ID, so retrying on 429/5xx is safe.
+    async fn send_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T, Error> {
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.auth_key.header_value();
+        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
+            self.http
+                .request(method.clone(), url.as_str())
+                .header("Authorization", auth.as_str())
+                .json(body)
+                .send()
+        })
+        .await?;
+        resp.json().await.map_err(Error::network)
+    }
+
+    /// Send an authenticated request that returns no body (a `204`), discarding
+    /// the response. Routed through the retry core (the callers are idempotent).
+    async fn send_no_content(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<(), Error> {
+        let url = format!("{}{}", self.base_url, path);
+        let auth = self.auth_key.header_value();
+        execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
+            self.http
+                .request(method.clone(), url.as_str())
+                .header("Authorization", auth.as_str())
+                .query(query)
+                .send()
+        })
+        .await?;
+        Ok(())
     }
 }
 
@@ -517,6 +664,19 @@ struct TranslateRequest {
     custom_instructions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     show_billed_characters: Option<bool>,
+}
+
+/// Body of `POST /v3/glossaries`.
+#[derive(Serialize)]
+struct CreateGlossaryRequest {
+    name: String,
+    dictionaries: Vec<GlossaryDictionary>,
+}
+
+/// Body of the rename `PATCH /v3/glossaries/{id}`.
+#[derive(Serialize)]
+struct RenameGlossaryRequest {
+    name: String,
 }
 
 /// A document to translate, for [`DeepL::upload_document`].

@@ -125,6 +125,71 @@ pub(crate) struct GlossaryLanguagePairs {
     pub supported_languages: Vec<GlossaryLanguagePair>,
 }
 
+/// The format of the `entries` string supplied when creating or replacing a
+/// glossary dictionary (the `entries_format` field).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EntriesFormat {
+    /// Tab-separated `source<TAB>target` pairs, one per line.
+    Tsv,
+    /// Comma-separated `source,target` pairs, one per line.
+    Csv,
+}
+
+/// A glossary dictionary for one translation direction, carrying its entries.
+///
+/// Used both as request input (create / replace a dictionary) and as the body
+/// returned by [`crate::DeepL::get_glossary_entries`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlossaryDictionary {
+    /// The source language code (e.g. `"en"`).
+    pub source_lang: String,
+    /// The target language code (e.g. `"de"`).
+    pub target_lang: String,
+    /// The entries, encoded per [`entries_format`](Self::entries_format).
+    pub entries: String,
+    /// How [`entries`](Self::entries) is encoded.
+    pub entries_format: EntriesFormat,
+}
+
+/// Metadata for one dictionary within a glossary: the language pair and how
+/// many entries it holds (no entries themselves). Returned inside [`Glossary`]
+/// and by [`crate::DeepL::replace_glossary_dictionary`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct GlossaryDictionaryInfo {
+    /// The dictionary's source language code.
+    pub source_lang: String,
+    /// The dictionary's target language code.
+    pub target_lang: String,
+    /// The number of entries in the dictionary.
+    pub entry_count: u64,
+}
+
+/// A multilingual (v3) glossary's metadata, as returned by the glossary
+/// endpoints. The entries themselves are fetched separately via
+/// [`crate::DeepL::get_glossary_entries`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct Glossary {
+    /// The server-assigned glossary ID (a UUID).
+    pub glossary_id: String,
+    /// The human-readable glossary name.
+    pub name: String,
+    /// Per-direction dictionary metadata.
+    pub dictionaries: Vec<GlossaryDictionaryInfo>,
+    /// The ISO-8601 creation timestamp, as returned by the API.
+    pub creation_time: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GlossaryList {
+    pub glossaries: Vec<Glossary>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GlossaryEntriesResponse {
+    pub dictionaries: Vec<GlossaryDictionary>,
+}
+
 /// Identifies an in-progress document translation. Both fields are needed to
 /// poll status or download the result; the key is returned only once (at
 /// upload), so it is retained in [`crate::Error::Document`] on failure for

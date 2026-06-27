@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file, bounded memory), and the `translate_document_from_path` convenience.
   New `Error::Document` carries the `DocumentHandle` for recovery without
   re-upload; new `Error::Io` for local file failures.
+- Multilingual (v3) glossary management: `create_glossary`, `list_glossaries`,
+  `get_glossary`, `delete_glossary`, `rename_glossary`, `get_glossary_entries`,
+  `replace_glossary_dictionary`, and `delete_glossary_dictionary`. New typed
+  `Glossary`, `GlossaryDictionary`, `GlossaryDictionaryInfo`, and
+  `EntriesFormat` (`Tsv`/`Csv`) DTOs.
 - `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
   DeepL status codes 403/429/456.
 - Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
