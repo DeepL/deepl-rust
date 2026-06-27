@@ -23,7 +23,9 @@ Add the crate to your `Cargo.toml` (path/git dependency until published):
 
 ```toml
 [dependencies]
-deepl = { git = "https://github.com/DeepLcom/deepl-rust" }
+# Published as `deepl-rust` (the bare `deepl` name is taken on crates.io);
+# imported in code as `deepl`.
+deepl-rust = { git = "https://github.com/DeepLcom/deepl-rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
