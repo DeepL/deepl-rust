@@ -17,6 +17,14 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: build examples
+        run: cargo build --examples
+      - name: build with native-tls feature
+        run: cargo build --no-default-features --features native-tls
+      - name: doc (deny warnings)
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - name: publish dry-run
         run: cargo publish --dry-run
 
@@ -25,4 +33,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.75.0
-      - run: cargo build
+      - run: cargo build --all-targets
