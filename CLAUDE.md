@@ -50,7 +50,7 @@ Test behavior, not implementation. Keep tests isolated.
 - Comment sparingly — only where behavior is non-obvious.
 - Type everything; avoid `unwrap()` in library code (return `Result`).
 - `cargo fmt` + `cargo clippy -D warnings` are clean before commit.
-- Public items carry rustdoc; MSRV is 1.75.
+- Public items carry rustdoc; MSRV is 1.86.
 
 ## Commands
 

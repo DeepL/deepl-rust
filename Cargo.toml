@@ -2,7 +2,7 @@
 name = "deepl-rust"
 version = "0.0.1"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.86"
 description = "Idiomatic, async-first Rust client for the DeepL API"
 license = "MIT"
 readme = "README.md"

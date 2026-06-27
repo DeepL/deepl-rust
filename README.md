@@ -34,7 +34,7 @@ deepl-rust = { git = "https://github.com/DeepLcom/deepl-rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Minimum supported Rust version (MSRV): **1.75**. TLS backend is `rustls` by
+Minimum supported Rust version (MSRV): **1.86**. TLS backend is `rustls` by
 default; enable the `native-tls` feature to use the platform TLS stack.
 
 ## Usage
