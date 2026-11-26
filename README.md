@@ -249,7 +249,8 @@ if usage.any_character_limit_reached() {
   `speech_to_speech_minutes` count minutes. Each is a `UsageDetail` with
   `count`, `limit` and `limit_reached()`, and is `None` when the account does
   not have it. `products` lists the usage per product (`UsageProduct`), and
-  `start_time`/`end_time` bound the billing period. `any_character_limit_reached()`
+  `start_time`/`end_time` bound the billing period (`None` when the API
+  omits them or sends a value that is not an RFC 3339 time). `any_character_limit_reached()`
   is true when `character` or `api_key_character` has reached its limit; the
   speech minutes are not considered.
 

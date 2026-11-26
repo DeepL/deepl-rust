@@ -177,3 +177,20 @@ async fn any_character_limit_reached_ignores_speech_minutes() {
     assert!(usage.speech_to_speech_minutes.unwrap().limit_reached());
     assert!(!usage.any_character_limit_reached());
 }
+
+#[tokio::test]
+async fn get_usage_reads_an_unparseable_or_missing_time_as_none() {
+    let usage = get_usage(json!({
+        "character_count": 180_118, "character_limit": 1_250_000,
+        "api_key_character_count": 636, "api_key_character_limit": 1_000_000,
+        "start_time": "13.05.2025 09:18"
+    }))
+    .await;
+
+    assert_eq!(usage.start_time, None);
+    assert_eq!(usage.end_time, None);
+    let character = usage.character.expect("character");
+    assert_eq!((character.count, character.limit), (180_118, 1_250_000));
+    let api_key = usage.api_key_character.expect("api_key_character");
+    assert_eq!((api_key.count, api_key.limit), (636, 1_000_000));
+}

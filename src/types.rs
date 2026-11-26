@@ -758,6 +758,8 @@ pub struct UsageProduct {
 /// The API's flat `*_count`/`*_limit` pairs are grouped into
 /// [`UsageDetail`]s. A detail is present only when the API returns both its
 /// count and its limit; fields the account does not have are `None`.
+/// `start_time` and `end_time` are `None` when missing or not a valid
+/// RFC 3339 time; the rest of the usage is still returned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Usage {
@@ -801,8 +803,24 @@ struct UsageWire {
     speech_to_speech_minutes_count: Option<u64>,
     speech_to_speech_minutes_limit: Option<u64>,
     products: Option<Vec<UsageProduct>>,
+    #[serde(default, deserialize_with = "lenient_time")]
     start_time: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "lenient_time")]
     end_time: Option<DateTime<Utc>>,
+}
+
+/// Reads an RFC 3339 time; a missing, non-string or unparseable value is
+/// `None` instead of failing the whole response (B8: usage is parsed
+/// tolerantly).
+fn lenient_time<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.with_timezone(&Utc)))
 }
 
 fn usage_detail(count: Option<u64>, limit: Option<u64>) -> Option<UsageDetail> {
