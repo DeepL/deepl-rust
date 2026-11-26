@@ -220,13 +220,13 @@ async fn create_sends_every_option_and_extra_parameters() {
 async fn get_accepts_the_style_profile_object_and_encodes_the_id() {
     let (_s, client) = expect(
         "GET",
-        "/v3/style_profiles/a%20b",
+        "/v3/style_profiles/a%2Fb%3F%20c",
         None,
         200,
         Some(full_json()),
     )
     .await;
-    let profile = client.get_style_profile(&profile("a b")).await.unwrap();
+    let profile = client.get_style_profile(&profile("a/b? c")).await.unwrap();
     assert_eq!(profile.style_profile_id, PID);
 }
 

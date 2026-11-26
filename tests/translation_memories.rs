@@ -150,13 +150,16 @@ async fn list_sends_page_and_page_size() {
 async fn get_accepts_the_object_and_encodes_the_id() {
     let (_s, client) = expect(
         "GET",
-        "/v3/translation_memories/a%20b",
+        "/v3/translation_memories/a%2Fb%3F%20c",
         None,
         200,
         Some(memory_json()),
     )
     .await;
-    let fetched = client.get_translation_memory(&memory("a b")).await.unwrap();
+    let fetched = client
+        .get_translation_memory(&memory("a/b? c"))
+        .await
+        .unwrap();
     assert_eq!(fetched.translation_memory_id, ID);
     assert_eq!(fetched.segment_count, 3542);
     assert_eq!(
@@ -373,14 +376,14 @@ async fn create_import_sends_the_options_and_extra_body_parameters() {
 async fn create_export_reads_a_new_job_from_202() {
     let (server, client) = expect(
         "POST",
-        "/v3/translation_memories/a%20b/export",
+        "/v3/translation_memories/a%2Fb%3F%20c/export",
         None,
         202,
         Some(json!({"job_id": JOB_ID, "parameters": {"translation_memory_id": ID}})),
     )
     .await;
     let exported = client
-        .create_translation_memory_export(&memory("a b"))
+        .create_translation_memory_export(&memory("a/b? c"))
         .await
         .unwrap();
     assert!(request_body(&server).await.is_empty());
@@ -409,7 +412,7 @@ async fn create_export_reads_a_reused_job_from_200() {
 async fn get_job_flattens_an_import_job() {
     let (_s, client) = expect(
         "GET",
-        "/v3/translation_memories/jobs/a%20b",
+        "/v3/translation_memories/jobs/a%2Fb%3F%20c",
         None,
         200,
         Some(json!({
@@ -429,7 +432,7 @@ async fn get_job_flattens_an_import_job() {
     )
     .await;
     let job = client
-        .get_translation_memory_job(&job("a b"))
+        .get_translation_memory_job(&job("a/b? c"))
         .await
         .unwrap();
     assert_eq!(job.job_id, JOB_ID);
