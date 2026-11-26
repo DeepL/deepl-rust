@@ -1,23 +1,31 @@
-# Note: This GitLab CI configuration is used for internal testing; users of the
-# library can ignore it.
-#
-# Hermetic by design: the integration tests use in-process wiremock, so the
-# pipeline needs no DEEPL_AUTH_KEY, no deepl-mock service, and no network.
-#
-# Self-contained for now. When the shared ci-libs-for-client-libraries hooks are
-# in place, this can `include` the per-SDK config like the other SDKs; until
-# then it runs standalone so it has no cross-project merge dependency.
-default:
-  image: rust:latest
-  tags:
-    - k8s
-  before_script:
-    - rustc --version
-    - cargo --version
+# Note: This GitLab CI configuration is used for internal testing, users can ignore it.
+include:
+  - project: '${CI_PROJECT_NAMESPACE}/ci-libs-for-client-libraries'
+    file:
+      - '/${CI_PROJECT_NAME}/.gitlab-ci.yml'
+  - project: 'deepl-org/deepl/devex/gitlab-ci-lib'
+    file:
+      - '/templates/.secret-detection.yml'
+  - template: Security/SAST.gitlab-ci.yml
+
+# Global --------------------------
+
+image: rust:1.100
+
+workflow:
+  rules:
+    # The tag pipeline must run: that is where the registry publish job fires.
+    - if: $CI_COMMIT_TAG
+    # The release commit carries only the version and the changelog, both
+    # derived from commits that were already checked on the way in.
+    - if: $CI_COMMIT_MESSAGE =~ /^chore\(release\):/
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 variables:
   CARGO_HOME: ${CI_PROJECT_DIR}/.cargo
-  RUSTDOCFLAGS: "-D warnings"
+  RUSTDOCFLAGS: '-D warnings'
 
 cache:
   key:
@@ -28,39 +36,131 @@ cache:
     - .cargo/
     - target/
 
-workflow:
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_TAG
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-
 stages:
   - check
   - build
   - test
+  - publish
+
+before_script:
+  - rustc --version
+  - cargo --version
+
+# Off until the first release: keep-a-changelog 2.8.0 rewrites `## [Unreleased]` to
+# `## Unreleased` while no version exists to link, and the release awk then finds nothing.
+check-changelog-format:
+  rules:
+    - when: never
 
 # stage: check ----------------------
 
-fmt:
+.fmt_base:
   stage: check
   script:
     - rustup component add rustfmt
     - cargo fmt --all -- --check
 
-clippy:
+fmt_scheduled:
+  extends: .fmt_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+fmt_manual:
+  extends: .fmt_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+.clippy_base:
   stage: check
   script:
     - rustup component add clippy
     - cargo clippy --all-targets -- -D warnings
 
-# MSRV: the minimum rustc a *consumer* needs to build the library. Checks the
-# lib only — dev-dependencies (e.g. wiremock) track newer rustc and are not
-# consumer-facing, so they don't constrain the MSRV.
-msrv:
+clippy_scheduled:
+  extends: .clippy_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+clippy_manual:
+  extends: .clippy_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+.clean_repo_base:
+  stage: check
+  script:
+    - bash ci/clean-repo-lint.sh
+
+clean_repo_scheduled:
+  extends: .clean_repo_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+clean_repo_manual:
+  extends: .clean_repo_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+.audit_base:
+  stage: check
+  script:
+    - cargo install cargo-audit@0.22.2 --locked
+    - cargo generate-lockfile
+    - cargo audit
+
+audit_scheduled:
+  extends: .audit_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+audit_manual:
+  extends: .audit_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+# MSRV: the minimum rustc a consumer needs to build the library. Checks the lib
+# only; dev-dependencies (e.g. wiremock) track newer rustc and are not
+# consumer-facing. The fallback resolver picks dependency versions that still
+# support the MSRV (the newest icu_* crates need a newer rustc).
+.msrv_base:
   stage: check
   image: rust:1.86
+  variables:
+    CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
   script:
     - cargo check --lib
+
+msrv_scheduled:
+  extends: .msrv_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+msrv_manual:
+  extends: .msrv_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+secret_detection:
+  extends: .secret-detection
+  stage: check
+  image: !reference [.secret-detection, image]
+  before_script:
+    - echo "overriding default before_script..."
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+
+semgrep-sast:
+  stage: check
+  before_script:
+    - ''
+  variables:
+    SAST_EXCLUDED_PATHS: '$DEFAULT_SAST_EXCLUDED_PATHS'
+    GIT_STRATEGY: clone
 
 # stage: build ----------------------
 
@@ -68,11 +168,56 @@ build:
   stage: build
   script:
     - cargo build --all-targets
+    - cargo build --no-default-features --features native-tls
     - cargo doc --no-deps
 
-# stage: test -----------------------
+# stage: test ----------------------
 
-test:
+.test_offline_base:
   stage: test
   script:
     - cargo test --all-targets
+
+test_offline_scheduled:
+  extends: .test_offline_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  retry: 2
+
+test_offline_manual:
+  extends: .test_offline_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+# Every endpoint once against the real API; no retry, as a retry repeats every request.
+.test_real_api_base:
+  stage: test
+  extends: .test
+  script:
+    - export DEEPL_API_KEY="$DEEPL_AUTH_KEY"
+    - cargo test --test live
+
+test_real_api_scheduled:
+  extends: .test_real_api_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+test_real_api_manual:
+  extends: .test_real_api_base
+  rules:
+    - if: $CI_PIPELINE_SOURCE != "schedule"
+
+# stage: publish ----------------------
+
+# cargo publish refuses a tree with untracked files, so CARGO_HOME must live
+# outside the checkout and nothing is restored from the cache.
+publish to crates.io:
+  stage: publish
+  extends: .publish
+  cache: []
+  variables:
+    CARGO_HOME: /usr/local/cargo
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - cargo publish
