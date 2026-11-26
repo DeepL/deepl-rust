@@ -24,7 +24,8 @@ impl AuthKey {
     }
 }
 
-/// Whether `auth_key` is a DeepL API Free key (it ends with `:fx`).
+/// Whether `auth_key` is a DeepL API Free key (it ends with `:fx`, ignoring
+/// surrounding whitespace, as the client does).
 ///
 /// ```
 /// assert!(deepl::is_free_account_auth_key("0000-0000:fx"));
@@ -32,7 +33,7 @@ impl AuthKey {
 /// ```
 #[must_use]
 pub fn is_free_account_auth_key(auth_key: &str) -> bool {
-    auth_key.ends_with(":fx")
+    auth_key.trim().ends_with(":fx")
 }
 
 impl fmt::Debug for AuthKey {

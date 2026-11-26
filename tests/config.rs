@@ -231,4 +231,5 @@ fn is_free_account_auth_key_checks_the_fx_suffix() {
     assert!(is_free_account_auth_key("abc:fx"));
     assert!(!is_free_account_auth_key("abc"));
     assert!(!is_free_account_auth_key("abc:fx:x"));
+    assert!(is_free_account_auth_key(" abc:fx \n"));
 }
