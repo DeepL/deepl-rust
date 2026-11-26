@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use deepl::{DeepLClient, DeepLClientBuilder, Error, Sleeper};
 use serde_json::json;
@@ -13,21 +13,34 @@ use tokio::net::TcpListener;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Records requested waits instead of waiting.
+/// Records requested waits, and when they were requested, instead of waiting.
 #[derive(Clone, Default)]
 struct RecordingSleeper {
-    calls: Arc<Mutex<Vec<Duration>>>,
+    calls: Arc<Mutex<Vec<(Instant, Duration)>>>,
 }
 
 impl RecordingSleeper {
     fn delays(&self) -> Vec<Duration> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().unwrap().iter().map(|c| c.1).collect()
+    }
+
+    /// The full backoff waits of a call started at `start`. The client sleeps
+    /// only for what is left of a wait after the attempt, so the attempt's time
+    /// (from the previous wake-up to this sleep) is added back.
+    fn backoff_waits(&self, start: Instant) -> Vec<Duration> {
+        let mut attempt_start = start;
+        let mut waits = Vec::new();
+        for &(at, dur) in self.calls.lock().unwrap().iter() {
+            waits.push(dur + (at - attempt_start));
+            attempt_start = at;
+        }
+        waits
     }
 }
 
 impl Sleeper for RecordingSleeper {
     fn sleep(&self, dur: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        self.calls.lock().unwrap().push(dur);
+        self.calls.lock().unwrap().push((Instant::now(), dur));
         Box::pin(async {})
     }
 }
@@ -53,9 +66,11 @@ async fn requests(server: &MockServer) -> usize {
     server.received_requests().await.unwrap().len()
 }
 
+/// `actual` is the reconstructed wait, which may exceed the real one by the
+/// few microseconds between a wake-up and the next attempt's start.
 fn assert_within(actual: Duration, base_ms: f64, jitter: f64) {
-    let lo = Duration::from_secs_f64(base_ms * (1.0 - jitter) / 1000.0 - 0.05);
-    let hi = Duration::from_secs_f64(base_ms * (1.0 + jitter) / 1000.0);
+    let lo = Duration::from_secs_f64(base_ms * (1.0 - jitter) / 1000.0);
+    let hi = Duration::from_secs_f64(base_ms * (1.0 + jitter) / 1000.0 + 0.005);
     assert!(
         actual >= lo && actual <= hi,
         "wait {actual:?} not within {lo:?}..={hi:?}"
@@ -67,7 +82,8 @@ async fn backoff_waits_one_second_then_grows_by_1_6_with_jitter() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v2/usage"))
-        .respond_with(ResponseTemplate::new(503))
+        // Slow attempts: the client sleeps only the rest of each wait.
+        .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_millis(200)))
         .up_to_n_times(3)
         .mount(&server)
         .await;
@@ -79,9 +95,10 @@ async fn backoff_waits_one_second_then_grows_by_1_6_with_jitter() {
 
     let rec = RecordingSleeper::default();
     let client = builder(&server.uri(), &rec).build().unwrap();
+    let start = Instant::now();
     client.get_usage().await.unwrap();
 
-    let delays = rec.delays();
+    let delays = rec.backoff_waits(start);
     assert_eq!(delays.len(), 3);
     assert_within(delays[0], 1000.0, 0.0);
     assert_within(delays[1], 1600.0, 0.23);
@@ -104,13 +121,10 @@ async fn retry_after_is_ignored() {
         .await;
 
     let rec = RecordingSleeper::default();
-    builder(&server.uri(), &rec)
-        .build()
-        .unwrap()
-        .get_usage()
-        .await
-        .unwrap();
-    assert_within(rec.delays()[0], 1000.0, 0.0);
+    let client = builder(&server.uri(), &rec).build().unwrap();
+    let start = Instant::now();
+    client.get_usage().await.unwrap();
+    assert_within(rec.backoff_waits(start)[0], 1000.0, 0.0);
 }
 
 #[tokio::test]
