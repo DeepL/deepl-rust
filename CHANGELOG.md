@@ -68,8 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uploaded. A missing input file is `Error::Argument`; an existing output file
   is an error before any request, and the output is removed on failure.
 - **Breaking:** `DocumentStatus` has `document_id`.
-- The per-attempt timeout restarts while a document upload or download moves
-  data, so a large file on a slow link no longer times out mid-transfer.
+- The per-attempt timeout no longer cuts a document transfer that still
+  moves: a download restarts it with each chunk received, and an upload gets
+  time for its send buffers to drain at 16 KiB/s after the last chunk the
+  connection takes.
 - A document download cut off mid-body is retried from the start.
 
 ### Removed

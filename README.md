@@ -324,8 +324,11 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 - `max_retries(..)`: retries after the first attempt, default 5.
 - `timeout(..)`: timeout of each attempt, connection setup included, default
   10 s. An attempt may run until the retry backoff for it ends, if that is
-  later. While a document upload or download moves data, the timer restarts
-  with each chunk, so a large file on a slow link does not time out.
+  later. A document download restarts the timer with each chunk received. A
+  document upload is timed from the last chunk the connection takes, plus
+  the time the send buffers (up to about 4.5 MiB) need to drain at 16 KiB/s:
+  uploads over links slower than that can time out, and an upload the server
+  stops reading fails after at most `timeout` plus about 5 minutes.
 - `proxy(..)`: an `http` or `https` proxy URL.
 - `send_platform_info(..)`: the `User-Agent` is `deepl-rust/<version>`,
   followed by ` (<os> <arch>) rustc/<version>` unless this is `false`.

@@ -2,7 +2,7 @@ use std::error::Error as StdError;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -69,8 +69,12 @@ impl Backoff {
 pub(crate) struct AttemptPhase {
     connecting: AtomicBool,
     connected: AtomicBool,
-    /// When a streamed request or response body last moved data.
+    /// When a streamed response body last received data.
     progress: Mutex<Option<Instant>>,
+    /// Bytes of the upload ([`ProgressBody`]) the connection has taken.
+    upload_taken: AtomicU64,
+    /// When the connection last took a chunk of the upload.
+    upload_last_taken: Mutex<Option<Instant>>,
 }
 
 impl AttemptPhase {
@@ -84,6 +88,23 @@ impl AttemptPhase {
         self.progress.lock().ok().and_then(|p| *p)
     }
 
+    /// When the attempt times out, as it stands now.
+    fn deadline(&self, start: Instant, timeout: Duration) -> Instant {
+        let last_taken = self.upload_last_taken.lock().ok().and_then(|t| *t);
+        if let Some(last_taken) = last_taken {
+            // The connection takes chunks only as HTTP and kernel send buffers
+            // drain, and they can hold MBs; allow them to drain at a slow rate
+            // before the wait counts as stalled.
+            let buffered = self
+                .upload_taken
+                .load(Ordering::SeqCst)
+                .min(UPLOAD_MAX_BUFFERED);
+            let drain = Duration::from_secs_f64(buffered as f64 / UPLOAD_DRAIN_RATE);
+            return last_taken.max(start) + timeout + drain;
+        }
+        self.last_progress().map_or(start, |p| p.max(start)) + timeout
+    }
+
     /// A connection (TCP, proxy tunnel, TLS) was being set up and not finished,
     /// so no request byte was written.
     fn stuck_connecting(&self) -> bool {
@@ -95,7 +116,7 @@ tokio::task_local! {
     static PHASE: Arc<AttemptPhase>;
 }
 
-/// Record that the current attempt moved body data, which restarts its timer.
+/// Record that the current attempt received body data, which restarts its timer.
 pub(crate) fn mark_progress() {
     let _ = PHASE.try_with(|phase| phase.mark_progress());
 }
@@ -103,10 +124,17 @@ pub(crate) fn mark_progress() {
 /// Size of the chunks a [`ProgressBody`] hands to the connection.
 const UPLOAD_CHUNK: usize = 64 * 1024;
 
-/// A request body sent in chunks that restarts the attempt timer each time the
-/// connection takes the next chunk, so a large upload on a slow link does not
-/// time out while it is still being sent. Build it inside the attempt (the
-/// `build` closure of [`send`]); it is polled on the connection's own task.
+/// Slowest uplink, in bytes per second, an upload is given time for.
+const UPLOAD_DRAIN_RATE: f64 = 16.0 * 1024.0;
+/// Most of an upload the HTTP write buffer (about 400 KiB) and a kernel send
+/// buffer (Linux default maximum 4 MiB) can hold.
+const UPLOAD_MAX_BUFFERED: u64 = 4_608 * 1024;
+
+/// A request body sent in chunks that records each chunk the connection takes.
+/// The attempt timer then runs from the last chunk taken, plus the time the
+/// buffers in front of the network need to drain at [`UPLOAD_DRAIN_RATE`], so
+/// a slow upload is not cut while it still moves. Build it inside the attempt
+/// (the `build` closure of [`send`]); it is polled on the connection's task.
 pub(crate) struct ProgressBody {
     data: bytes::Bytes,
     pos: usize,
@@ -131,14 +159,19 @@ impl http_body::Body for ProgressBody {
         mut self: Pin<&mut Self>,
         _cx: &mut Context<'_>,
     ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        if let Some(phase) = &self.phase {
-            phase.mark_progress();
-        }
         if self.pos >= self.data.len() {
             return Poll::Ready(None);
         }
         let end = (self.pos + UPLOAD_CHUNK).min(self.data.len());
         let chunk = self.data.slice(self.pos..end);
+        if let Some(phase) = &self.phase {
+            phase
+                .upload_taken
+                .fetch_add(chunk.len() as u64, Ordering::SeqCst);
+            if let Ok(mut at) = phase.upload_last_taken.lock() {
+                *at = Some(Instant::now());
+            }
+        }
         self.pos = end;
         Poll::Ready(Some(Ok(http_body::Frame::data(chunk))))
     }
@@ -152,8 +185,9 @@ impl http_body::Body for ProgressBody {
     }
 }
 
-/// Run one attempt under its timer: `timeout` from the start of the attempt,
-/// or from the last body progress if that is later. `None` if it fired.
+/// Run one attempt under its timer: `timeout` from the start of the attempt or
+/// the last downloaded chunk, longer for an upload ([`AttemptPhase::deadline`]).
+/// `None` if it fired.
 async fn with_attempt_timer<F: Future>(
     attempt: F,
     timeout: Duration,
@@ -162,15 +196,14 @@ async fn with_attempt_timer<F: Future>(
     let start = Instant::now();
     let mut attempt = std::pin::pin!(attempt);
     loop {
-        let from = phase.last_progress().map_or(start, |p| p.max(start));
-        let deadline = tokio::time::Instant::from_std(from + timeout);
-        match tokio::time::timeout_at(deadline, &mut attempt).await {
-            Ok(output) => return Some(output),
-            Err(_) => {
-                if phase.last_progress().is_none_or(|p| p <= from) {
-                    return None;
-                }
-            }
+        let deadline = phase.deadline(start, timeout);
+        if deadline <= Instant::now() {
+            return None;
+        }
+        if let Ok(output) =
+            tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), &mut attempt).await
+        {
+            return Some(output);
         }
     }
 }
@@ -580,7 +613,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_upload_body_marks_progress_for_each_chunk() {
+    async fn the_upload_body_records_each_chunk_taken() {
         use http_body::Body as _;
 
         let phase = Arc::new(AttemptPhase::default());
@@ -588,16 +621,33 @@ mod tests {
         let mut body = PHASE.sync_scope(phase.clone(), || ProgressBody::new(data.clone()));
         assert_eq!(body.size_hint().exact(), Some(data.len() as u64));
         let mut sent = Vec::new();
-        let mut marks = Vec::new();
         let waker = std::task::Waker::noop();
         let mut cx = Context::from_waker(waker);
         while let Poll::Ready(Some(frame)) = Pin::new(&mut body).poll_frame(&mut cx) {
             sent.extend_from_slice(&frame.unwrap().into_data().unwrap());
-            marks.push(phase.last_progress().unwrap());
+            assert_eq!(phase.upload_taken.load(Ordering::SeqCst), sent.len() as u64);
         }
         assert_eq!(sent, data);
-        assert_eq!(marks.len(), 3);
-        assert!(phase.last_progress().unwrap() >= marks[2]);
+    }
+
+    #[test]
+    fn an_upload_gets_time_to_drain_the_buffers() {
+        let phase = AttemptPhase::default();
+        let start = Instant::now();
+        let timeout = Duration::from_secs(1);
+        assert_eq!(phase.deadline(start, timeout), start + timeout);
+
+        let taken = start + Duration::from_secs(3);
+        *phase.upload_last_taken.lock().unwrap() = Some(taken);
+        phase.upload_taken.store(32 * 1024, Ordering::SeqCst);
+        assert_eq!(
+            phase.deadline(start, timeout),
+            taken + timeout + Duration::from_secs(2)
+        );
+
+        phase.upload_taken.store(u64::MAX, Ordering::SeqCst);
+        let most = Duration::from_secs_f64(UPLOAD_MAX_BUFFERED as f64 / UPLOAD_DRAIN_RATE);
+        assert_eq!(phase.deadline(start, timeout), taken + timeout + most);
     }
 
     #[test]

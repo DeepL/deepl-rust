@@ -732,14 +732,26 @@ async fn sequence_server(first: &'static [u8], rest: &'static [u8]) -> (String, 
     (format!("http://{addr}"), count)
 }
 
-/// Read one HTTP request with a `Content-Length` body.
-async fn read_request(socket: &mut tokio::net::TcpStream) {
+/// Read one HTTP request with a `Content-Length` body; returns its path.
+async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
+    read_request_at(socket, None).await
+}
+
+/// Like [`read_request`], reading at most `bytes` every `pause`, if given.
+async fn read_request_at(
+    socket: &mut tokio::net::TcpStream,
+    rate: Option<(usize, Duration)>,
+) -> String {
     let mut buf = Vec::new();
-    let mut tmp = vec![0u8; 64 * 1024];
+    let mut tmp = vec![0u8; rate.map_or(64 * 1024, |r| r.0)];
+    let path = |buf: &[u8]| {
+        let line = String::from_utf8_lossy(buf);
+        line.split(' ').nth(1).unwrap_or_default().to_string()
+    };
     loop {
         let n = socket.read(&mut tmp).await.unwrap_or(0);
         if n == 0 {
-            return;
+            return path(&buf);
         }
         buf.extend_from_slice(&tmp[..n]);
         if let Some(end) = find(&buf, b"\r\n\r\n") {
@@ -749,8 +761,11 @@ async fn read_request(socket: &mut tokio::net::TcpStream) {
                 .find_map(|l| l.strip_prefix("content-length:"))
                 .map_or(0, |v| v.trim().parse().unwrap());
             if buf.len() >= end + 4 + length {
-                return;
+                return path(&buf);
             }
+        }
+        if let Some((_, pause)) = rate {
+            tokio::time::sleep(pause).await;
         }
     }
 }
@@ -759,7 +774,7 @@ async fn read_request(socket: &mut tokio::net::TcpStream) {
 async fn a_cut_off_download_is_retried_from_the_start() {
     let (url, count) = sequence_server(
         b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial-",
-        b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ncomplete",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
     )
     .await;
     let output = temp_path("out.txt");
@@ -770,7 +785,8 @@ async fn a_cut_off_download_is_retried_from_the_start() {
         .unwrap();
 
     assert_eq!(count.load(Ordering::SeqCst), 2);
-    assert_eq!(std::fs::read_to_string(&output).unwrap(), "complete");
+    // Shorter than the cut-off first body, so nothing of it may remain.
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "ok");
 }
 
 #[tokio::test]
@@ -928,4 +944,191 @@ async fn translate_document_wraps_upload_argument_errors() {
     );
     assert_eq!(requests(&server).await, 0);
     assert!(!output.exists());
+}
+
+/// One step of a [`scripted_server`] answer.
+enum Step {
+    Write(Vec<u8>),
+    Pause(Duration),
+}
+
+fn ok_head(content_length: usize) -> Step {
+    Step::Write(
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n")
+            .into_bytes(),
+    )
+}
+
+fn json_answer(body: Value) -> Vec<Step> {
+    let body = body.to_string();
+    vec![ok_head(body.len()), Step::Write(body.into_bytes())]
+}
+
+/// A raw HTTP server answering each request, one per connection, with the
+/// steps `script` returns for its path. Records the request paths.
+async fn scripted_server(
+    script: impl Fn(&str) -> Vec<Step> + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let seen = paths.clone();
+    let script = Arc::new(script);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let script = script.clone();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let path = read_request(&mut socket).await;
+                seen.lock().unwrap().push(path.clone());
+                for step in script(&path) {
+                    match step {
+                        Step::Write(bytes) => {
+                            if socket.write_all(&bytes).await.is_err() {
+                                return;
+                            }
+                        }
+                        Step::Pause(d) => tokio::time::sleep(d).await,
+                    }
+                }
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (format!("http://{addr}"), paths)
+}
+
+/// A result body that sends 10 of its 100 bytes, then stalls.
+fn stalled_result() -> Vec<Step> {
+    vec![
+        ok_head(100),
+        Step::Write(b"0123456789".to_vec()),
+        Step::Pause(Duration::from_secs(60)),
+    ]
+}
+
+fn timeout_client(url: &str, timeout: Duration) -> DeepLClient {
+    DeepLClient::builder("k")
+        .server_url(url)
+        .sleeper(Arc::new(RecordingSleeper::default()))
+        .timeout(timeout)
+        .max_retries(0)
+        .build()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_download_that_keeps_moving_outlasts_the_timeout() {
+    let (url, _) = scripted_server(|_| {
+        let mut steps = vec![ok_head(10)];
+        for i in 0..10u8 {
+            steps.push(Step::Pause(Duration::from_millis(150)));
+            steps.push(Step::Write(vec![b'0' + i]));
+        }
+        steps
+    })
+    .await;
+    let output = temp_path("out.txt");
+
+    let started = Instant::now();
+    timeout_client(&url, Duration::from_millis(500))
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() > Duration::from_millis(1000));
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "0123456789");
+}
+
+#[tokio::test]
+async fn a_download_that_stalls_mid_body_times_out() {
+    let (url, _) = scripted_server(|_| stalled_result()).await;
+    let output = temp_path("out.txt");
+
+    let started = Instant::now();
+    let err = timeout_client(&url, Duration::from_millis(500))
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Connection { .. }), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(!output.exists());
+}
+
+/// A server for one upload that reads it at about `rate` bytes per second, or
+/// stops reading after `stop_after` bytes, then answers with a handle. Its
+/// small receive buffer makes the client's sending follow the reading.
+async fn slow_upload_server(rate: usize, stop_after: Option<usize>) -> String {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(16 * 1024).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(8).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let chunk = 4096;
+        let pause = Duration::from_secs_f64(chunk as f64 / rate as f64);
+        if let Some(limit) = stop_after {
+            let mut buf = vec![0u8; limit];
+            let _ = socket.read_exact(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            return;
+        }
+        read_request_at(&mut socket, Some((chunk, pause))).await;
+        for step in json_answer(json!({ "document_id": DOC_ID, "document_key": DOC_KEY })) {
+            if let Step::Write(bytes) = step {
+                let _ = socket.write_all(&bytes).await;
+            }
+        }
+        let _ = socket.shutdown().await;
+    });
+    url
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_upload_is_not_cut_by_the_attempt_timeout() {
+    // 256 KiB at 64 KiB/s: about 4 s, four times the timeout.
+    let url = slow_upload_server(64 * 1024, None).await;
+    let input = input_file("big.bin", &vec![b'x'; 256 * 1024]);
+
+    let started = Instant::now();
+    let handle = timeout_client(&url, Duration::from_secs(1))
+        .translate_document_upload(&input, "DE")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(handle.document_id, DOC_ID);
+    assert!(started.elapsed() > Duration::from_secs(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_the_server_stops_reading_times_out() {
+    let url = slow_upload_server(64 * 1024, Some(16 * 1024)).await;
+    let input = input_file("big.bin", &vec![b'x'; 64 * 1024]);
+
+    let started = Instant::now();
+    let err = timeout_client(&url, Duration::from_secs(1))
+        .translate_document_upload(&input, "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    // The timeout plus 64 KiB at the 16 KiB/s the buffers are given to drain.
+    assert!(
+        matches!(
+            err,
+            Error::Connection {
+                should_retry: false,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed > Duration::from_secs(4) && elapsed < Duration::from_secs(8),
+        "{elapsed:?}"
+    );
 }
