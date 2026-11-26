@@ -251,7 +251,10 @@ where
             Outcome::Done(v) => return Ok(v),
             Outcome::Status(status, body) => {
                 let retry = status == 429 || (class == RetryClass::Full && status >= 500);
-                (from_response(status, &body), retry)
+                (
+                    from_response(status, &body, class == RetryClass::Full),
+                    retry,
+                )
             }
             Outcome::Network(e) => {
                 let failure = classify(&e);

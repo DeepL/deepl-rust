@@ -138,7 +138,9 @@ impl Error {
 
 /// Map a non-success HTTP status and its body to an [`Error`], keeping the API
 /// message (`message` and `detail` of a JSON body, else the raw body).
-pub(crate) fn from_response(status: u16, body: &[u8]) -> Error {
+/// `retry_5xx` is false for calls that create a resource: the server got the
+/// request, so repeating it could create the resource twice.
+pub(crate) fn from_response(status: u16, body: &[u8], retry_5xx: bool) -> Error {
     let message = truncate(api_message(body));
     match status {
         401 | 403 => Error::Authorization { status, message },
@@ -148,7 +150,7 @@ pub(crate) fn from_response(status: u16, body: &[u8]) -> Error {
         _ => Error::Api {
             status: Some(status),
             message,
-            should_retry: status >= 500,
+            should_retry: retry_5xx && status >= 500,
         },
     }
 }
@@ -188,6 +190,7 @@ mod tests {
         let e = from_response(
             400,
             br#"{"message":"Bad request","detail":"Value for 'target_lang' not supported."}"#,
+            true,
         );
         assert!(matches!(&e, Error::Api { message, .. }
             if message == "Bad request, detail: Value for 'target_lang' not supported."));
@@ -195,7 +198,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_the_raw_body() {
-        let e = from_response(502, b"<html>bad gateway</html>");
+        let e = from_response(502, b"<html>bad gateway</html>", true);
         assert!(matches!(&e, Error::Api { message, should_retry: true, .. }
             if message == "<html>bad gateway</html>"));
     }
@@ -203,7 +206,7 @@ mod tests {
     #[test]
     fn truncates_long_messages() {
         let body = "x".repeat(2 * MAX_ERROR_MESSAGE);
-        let e = from_response(400, body.as_bytes());
+        let e = from_response(400, body.as_bytes(), true);
         let Error::Api { message, .. } = e else {
             panic!("expected Api")
         };

@@ -282,7 +282,8 @@ async fn a_response_that_does_not_parse_is_an_api_error() {
 
 #[tokio::test]
 async fn creates_retry_429_but_not_5xx() {
-    for (status, expected) in [(429, 3), (503, 1)] {
+    // A 5xx means the server got the create, so repeating it is not safe.
+    for (status, expected, should_retry) in [(429, 3, true), (503, 1, false)] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/v3/style_rules"))
@@ -290,7 +291,7 @@ async fn creates_retry_429_but_not_5xx() {
             .mount(&server)
             .await;
         let rec = RecordingSleeper::default();
-        builder(&server.uri(), &rec)
+        let err = builder(&server.uri(), &rec)
             .max_retries(2)
             .build()
             .unwrap()
@@ -299,6 +300,8 @@ async fn creates_retry_429_but_not_5xx() {
             .await
             .unwrap_err();
         assert_eq!(requests(&server).await, expected, "HTTP {status}");
+        assert_eq!(err.status(), Some(status));
+        assert_eq!(err.should_retry(), should_retry, "HTTP {status}");
     }
 }
 
