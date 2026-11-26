@@ -3,3 +3,10 @@ Cargo.lock
 
 # Local issue tracker (beads) — not shipped
 .beads/
+
+# Per-developer agent tooling — not shipped
+.agents/
+.codex/
+.claude/
+AGENTS.md
+CLAUDE.md
