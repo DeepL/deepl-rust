@@ -1,0 +1,11 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+    name: deepl-rust
+    title: DeepL Rust Library
+    description: Public Rust library for interacting with the DeepL API
+spec:
+    type: library
+    lifecycle: experimental
+    owner: api-core-team
+    system: oss-client-libraries
