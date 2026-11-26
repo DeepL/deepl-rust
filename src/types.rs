@@ -450,7 +450,7 @@ pub struct DocumentStatus {
     pub status: DocumentStatusCode,
     /// Estimated seconds until completion, when translating.
     #[serde(default)]
-    pub seconds_remaining: Option<u64>,
+    pub seconds_remaining: Option<u32>,
     /// Characters billed, present once done.
     #[serde(default)]
     pub billed_characters: Option<u64>,

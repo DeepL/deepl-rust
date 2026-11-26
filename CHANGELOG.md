@@ -68,7 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uploaded. A missing input file is `Error::Argument`; an existing output file
   is an error before any request, and the output is removed on failure and
   when the future is dropped (also for `translate_document_download`).
-- **Breaking:** `DocumentStatus` has `document_id`.
+- **Breaking:** `DocumentStatus` has `document_id`; `seconds_remaining` is an
+  `Option<u32>`.
 - The per-attempt timeout no longer cuts a document transfer that still
   moves: a download restarts it with each chunk received, and an upload gets
   time for its send buffers to drain at 16 KiB/s after the last chunk the
