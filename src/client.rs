@@ -15,14 +15,15 @@ use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
-    CustomInstruction, DictionaryEntriesList, DocumentHandle, DocumentStatus, Formality,
-    GlossaryEntries, GlossaryLanguagePair, Language, LanguageInclude, LanguageResource,
-    LanguageResourceName, LanguageSupport, ModelType, MultilingualGlossaryDictionaryEntries,
-    MultilingualGlossaryDictionaryInfo, MultilingualGlossaryInfo, MultilingualGlossaryList,
-    MultilingualGlossaryRef, SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList,
-    StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse,
-    TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage, WriteResponse,
-    WriteResult, WritingStyle, WritingTone,
+    ConfiguredRules, CustomInstruction, CustomInstructionRef, DictionaryEntriesList,
+    DocumentHandle, DocumentStatus, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
+    LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
+    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef,
+    SentenceSplittingMode, StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef,
+    TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory,
+    TranslationMemoryList, TranslationMemoryRef, Usage, WriteResponse, WriteResult, WritingStyle,
+    WritingTone,
 };
 
 /// Wait between document status requests.
@@ -558,11 +559,28 @@ impl DeepLClient {
         CorrectText::new(self, texts.into_iter().map(Into::into).collect())
     }
 
-    /// Begin creating a style rule list for `language`. Chain optional setters
+    /// Fetch one page of style rule lists. Chain [`GetAllStyleRules::page`],
+    /// [`GetAllStyleRules::page_size`] and [`GetAllStyleRules::detailed`],
+    /// then [`GetAllStyleRules::send`]. Without them the API returns page 0
+    /// with 10 lists, each without configured rules and custom instructions.
+    pub fn get_all_style_rules(&self) -> GetAllStyleRules<'_> {
+        GetAllStyleRules {
+            client: self,
+            page: None,
+            page_size: None,
+            detailed: None,
+        }
+    }
+
+    /// Create a style rule list for `language`. Chain optional setters
     /// ([`CreateStyleRule::configured_rules`],
     /// [`CreateStyleRule::custom_instructions`]) and finish with
-    /// [`CreateStyleRule::send`]. New optional parameters are added as setters,
-    /// keeping additions SemVer-compatible.
+    /// [`CreateStyleRule::send`]. The request is retried only when it was
+    /// not sent, so a retry never creates a second list.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if `name`
+    /// or `language` is empty, or a custom instruction's `source_language` is
+    /// an empty string.
     pub fn create_style_rule(
         &self,
         name: impl Into<String>,
@@ -574,119 +592,143 @@ impl DeepLClient {
                 name: name.into(),
                 language: language.into(),
                 configured_rules: None,
-                custom_instructions: Vec::new(),
+                custom_instructions: None,
             },
             extra: Map::new(),
         }
     }
 
-    /// List style rule lists. With `detailed`, each carries its configured rules
-    /// and custom instructions; otherwise only metadata.
-    pub async fn list_style_rules(&self, detailed: bool) -> Result<Vec<StyleRule>, Error> {
-        let query: &[(&str, &str)] = if detailed {
-            &[("detailed", "true")]
-        } else {
-            &[]
-        };
-        let wrapper: StyleRuleList = self.get_json("/v3/style_rules", query).await?;
-        Ok(wrapper.style_rules)
-    }
-
-    /// Fetch a single style rule list (with full detail) by ID.
-    pub async fn get_style_rule(&self, style_id: impl AsRef<str>) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
+    /// Fetch a style rule list with its configured rules and custom
+    /// instructions, by ID or as a [`StyleRuleInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style rule
+    /// ID is empty.
+    pub async fn get_style_rule(
+        &self,
+        style_rule: impl Into<StyleRuleRef>,
+    ) -> Result<StyleRuleInfo, Error> {
+        let path = style_rule_path(&style_rule.into(), "")?;
         self.get_json(&path, &[]).await
     }
 
-    /// Rename a style rule list (a `PATCH` of just its `name`).
-    pub async fn rename_style_rule(
+    /// Rename a style rule list. Finish with [`UpdateStyleRuleName::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// style rule ID or `name` is empty.
+    pub fn update_style_rule_name(
         &self,
-        style_id: impl AsRef<str>,
+        style_rule: impl Into<StyleRuleRef>,
         name: impl Into<String>,
-    ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
-        let body = NameBody { name: name.into() };
-        self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
-            .await
+    ) -> UpdateStyleRuleName<'_> {
+        UpdateStyleRuleName {
+            client: self,
+            style_rule: style_rule.into(),
+            name: name.into(),
+            extra: Map::new(),
+        }
     }
 
-    /// Delete a style rule list by ID.
-    pub async fn delete_style_rule(&self, style_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
+    /// Replace all configured rules of a style rule list. The map is the
+    /// request body; extra body parameters are merged into it as further keys.
+    /// Finish with [`UpdateStyleRuleConfiguredRules::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// style rule ID is empty.
+    pub fn update_style_rule_configured_rules(
+        &self,
+        style_rule: impl Into<StyleRuleRef>,
+        configured_rules: ConfiguredRules,
+    ) -> UpdateStyleRuleConfiguredRules<'_> {
+        UpdateStyleRuleConfiguredRules {
+            client: self,
+            style_rule: style_rule.into(),
+            configured_rules,
+            extra: Map::new(),
+        }
+    }
+
+    /// Delete a style rule list, by ID or as a [`StyleRuleInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style rule
+    /// ID is empty.
+    pub async fn delete_style_rule(
+        &self,
+        style_rule: impl Into<StyleRuleRef>,
+    ) -> Result<(), Error> {
+        let path = style_rule_path(&style_rule.into(), "")?;
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
-    /// Replace all configured rules of a style rule list, returning the updated
-    /// list.
-    pub async fn replace_configured_rules(
+    /// Add a custom instruction to a style rule list. Chain
+    /// [`CreateStyleRuleCustomInstruction::source_language`] and finish with
+    /// [`CreateStyleRuleCustomInstruction::send`], which returns the new
+    /// [`CustomInstruction`]. The request is retried only when it was not
+    /// sent, so a retry never adds a second instruction.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// style rule ID, `label` or `prompt` is empty, or `source_language` is
+    /// an empty string.
+    pub fn create_style_rule_custom_instruction(
         &self,
-        style_id: impl AsRef<str>,
-        configured_rules: serde_json::Value,
-    ) -> Result<StyleRule, Error> {
-        let path = format!(
-            "/v3/style_rules/{}/configured_rules",
-            segment(style_id.as_ref())
-        );
-        let body = ConfiguredRulesRequest { configured_rules };
-        self.send_json(Method::PUT, &path, &body, RetryClass::Full)
-            .await
+        style_rule: impl Into<StyleRuleRef>,
+        label: impl Into<String>,
+        prompt: impl Into<String>,
+    ) -> CreateStyleRuleCustomInstruction<'_> {
+        CreateStyleRuleCustomInstruction {
+            client: self,
+            style_rule: style_rule.into(),
+            body: CustomInstructionInput::new(label, prompt),
+            extra: Map::new(),
+        }
     }
 
-    /// Add a custom instruction to a style rule list, returning the updated list.
-    pub async fn add_custom_instruction(
+    /// Fetch one custom instruction of a style rule list. Both take an ID or
+    /// the object ([`StyleRuleInfo`], [`CustomInstruction`]).
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style rule
+    /// ID or the instruction ID is empty.
+    pub async fn get_style_rule_custom_instruction(
         &self,
-        style_id: impl AsRef<str>,
-        instruction: NewCustomInstruction,
-    ) -> Result<StyleRule, Error> {
-        let path = format!(
-            "/v3/style_rules/{}/custom_instructions",
-            segment(style_id.as_ref())
-        );
-        self.send_json(Method::POST, &path, &instruction, RetryClass::Create)
-            .await
-    }
-
-    /// Fetch a single custom instruction by its ID.
-    pub async fn get_custom_instruction(
-        &self,
-        style_id: impl AsRef<str>,
-        instruction_id: impl AsRef<str>,
+        style_rule: impl Into<StyleRuleRef>,
+        instruction: impl Into<CustomInstructionRef>,
     ) -> Result<CustomInstruction, Error> {
-        let path = format!(
-            "/v3/style_rules/{}/custom_instructions/{}",
-            segment(style_id.as_ref()),
-            segment(instruction_id.as_ref())
-        );
+        let path = custom_instruction_path(&style_rule.into(), &instruction.into())?;
         self.get_json(&path, &[]).await
     }
 
-    /// Replace a custom instruction, returning the updated instruction.
-    pub async fn replace_custom_instruction(
+    /// Update the label and prompt of a custom instruction, and its source
+    /// language if [`UpdateStyleRuleCustomInstruction::source_language`] is
+    /// set. Finish with [`UpdateStyleRuleCustomInstruction::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// style rule ID, the instruction ID, `label` or `prompt` is empty, or
+    /// `source_language` is an empty string.
+    pub fn update_style_rule_custom_instruction(
         &self,
-        style_id: impl AsRef<str>,
-        instruction_id: impl AsRef<str>,
-        instruction: NewCustomInstruction,
-    ) -> Result<CustomInstruction, Error> {
-        let path = format!(
-            "/v3/style_rules/{}/custom_instructions/{}",
-            segment(style_id.as_ref()),
-            segment(instruction_id.as_ref())
-        );
-        self.send_json(Method::PUT, &path, &instruction, RetryClass::Full)
-            .await
+        style_rule: impl Into<StyleRuleRef>,
+        instruction: impl Into<CustomInstructionRef>,
+        label: impl Into<String>,
+        prompt: impl Into<String>,
+    ) -> UpdateStyleRuleCustomInstruction<'_> {
+        UpdateStyleRuleCustomInstruction {
+            client: self,
+            style_rule: style_rule.into(),
+            instruction: instruction.into(),
+            body: CustomInstructionInput::new(label, prompt),
+            extra: Map::new(),
+        }
     }
 
     /// Delete a custom instruction from a style rule list.
-    pub async fn delete_custom_instruction(
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style rule
+    /// ID or the instruction ID is empty.
+    pub async fn delete_style_rule_custom_instruction(
         &self,
-        style_id: impl AsRef<str>,
-        instruction_id: impl AsRef<str>,
+        style_rule: impl Into<StyleRuleRef>,
+        instruction: impl Into<CustomInstructionRef>,
     ) -> Result<(), Error> {
-        let path = format!(
-            "/v3/style_rules/{}/custom_instructions/{}",
-            segment(style_id.as_ref()),
-            segment(instruction_id.as_ref())
-        );
+        let path = custom_instruction_path(&style_rule.into(), &instruction.into())?;
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -995,6 +1037,21 @@ fn parse<T: DeserializeOwned>(body: Body) -> Result<T, Error> {
     serde_json::from_slice(&body.bytes).map_err(|e| Error::parse(body.status, e))
 }
 
+/// The `extra_body_parameters` setter of a builder with an `extra` field.
+macro_rules! extra_body_parameters_setter {
+    () => {
+        /// Extra body fields, added last; a field the SDK also sets is
+        /// replaced. Values are sent as given, `null` included.
+        pub fn extra_body_parameters<K: Into<String>>(
+            mut self,
+            params: impl IntoIterator<Item = (K, Value)>,
+        ) -> Self {
+            extend_extra(&mut self.extra, params);
+            self
+        }
+    };
+}
+
 /// Extra body fields, sent as given and merged after the SDK's own.
 fn extend_extra<K: Into<String>>(
     extra: &mut Map<String, Value>,
@@ -1183,7 +1240,7 @@ impl<'a, R> TranslateText<'a, R> {
         self
     }
 
-    /// Apply a style rule list, by ID or as a [`StyleRule`].
+    /// Apply a style rule list, by ID or as a [`StyleRuleInfo`].
     pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
         self.req.style_id = Some(style_rule.into().0);
         self
@@ -1533,20 +1590,126 @@ impl WriteRequest {
     }
 }
 
-/// A custom instruction to add to or replace in a style rule list.
-#[derive(Serialize)]
-pub struct NewCustomInstruction {
+/// A custom instruction given inline to [`DeepLClient::create_style_rule`],
+/// sent as `{label, prompt, source_language}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CustomInstructionInput {
     /// A short human-readable label.
     pub label: String,
     /// The instruction text applied during translation.
     pub prompt: String,
-    /// The source language the instruction applies to, if scoped to one.
+    /// The source language the instruction applies to; `None` for every
+    /// source language.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_language: Option<String>,
 }
 
-/// A pending style-rule-list creation. Add options with the chainable setters,
-/// then call [`send`](CreateStyleRule::send).
+impl CustomInstructionInput {
+    /// An instruction for every source language; set
+    /// [`source_language`](Self::source_language) to scope it to one.
+    pub fn new(label: impl Into<String>, prompt: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            prompt: prompt.into(),
+            source_language: None,
+        }
+    }
+
+    /// Scope the instruction to one source language.
+    pub fn source_language(mut self, lang: impl Into<String>) -> Self {
+        self.source_language = Some(lang.into());
+        self
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.label.is_empty() {
+            return Err(Error::Argument("label must not be empty".to_string()));
+        }
+        if self.prompt.is_empty() {
+            return Err(Error::Argument("prompt must not be empty".to_string()));
+        }
+        check_source_language(self.source_language.as_deref())
+    }
+}
+
+fn check_source_language(lang: Option<&str>) -> Result<(), Error> {
+    if lang == Some("") {
+        return Err(Error::Argument(
+            "source_language must not be empty; leave it unset for every source language"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn style_rule_path(style_rule: &StyleRuleRef, suffix: &str) -> Result<String, Error> {
+    if style_rule.0.is_empty() {
+        return Err(Error::Argument("style_rule must not be empty".to_string()));
+    }
+    Ok(format!(
+        "/v3/style_rules/{}{suffix}",
+        segment(&style_rule.0)
+    ))
+}
+
+fn custom_instruction_path(
+    style_rule: &StyleRuleRef,
+    instruction: &CustomInstructionRef,
+) -> Result<String, Error> {
+    let base = style_rule_path(style_rule, "/custom_instructions")?;
+    if instruction.0.is_empty() {
+        return Err(Error::Argument("instruction must not be empty".to_string()));
+    }
+    Ok(format!("{base}/{}", segment(&instruction.0)))
+}
+
+/// A pending request from [`DeepLClient::get_all_style_rules`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct GetAllStyleRules<'a> {
+    client: &'a DeepLClient,
+    page: Option<u32>,
+    page_size: Option<u32>,
+    detailed: Option<bool>,
+}
+
+impl GetAllStyleRules<'_> {
+    /// The page to return, 0-based.
+    pub fn page(mut self, page: u32) -> Self {
+        self.page = Some(page);
+        self
+    }
+
+    /// The number of style rule lists per page.
+    pub fn page_size(mut self, page_size: u32) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// Include each list's configured rules and custom instructions.
+    pub fn detailed(mut self, detailed: bool) -> Self {
+        self.detailed = Some(detailed);
+        self
+    }
+
+    /// Fetch the page.
+    pub async fn send(self) -> Result<Vec<StyleRuleInfo>, Error> {
+        let page = self.page.map(|p| p.to_string());
+        let page_size = self.page_size.map(|p| p.to_string());
+        let detailed = self.detailed.map(|d| d.to_string());
+        let query: Vec<(&str, &str)> = [
+            ("page", page.as_deref()),
+            ("page_size", page_size.as_deref()),
+            ("detailed", detailed.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect();
+        let wrapper: StyleRuleList = self.client.get_json("/v3/style_rules", &query).await?;
+        Ok(wrapper.style_rules)
+    }
+}
+
+/// A pending request from [`DeepLClient::create_style_rule`].
 #[must_use = "a style rule list is only created when you call .send().await"]
 pub struct CreateStyleRule<'a> {
     client: &'a DeepLClient,
@@ -1555,33 +1718,34 @@ pub struct CreateStyleRule<'a> {
 }
 
 impl CreateStyleRule<'_> {
-    /// Seed the list with an opaque `configured_rules` object.
-    pub fn configured_rules(mut self, rules: serde_json::Value) -> Self {
+    /// The rules to enable, as category → rule → option; sent as given.
+    pub fn configured_rules(mut self, rules: ConfiguredRules) -> Self {
         self.req.configured_rules = Some(rules);
         self
     }
 
-    /// Seed the list with custom instructions.
-    pub fn custom_instructions<I>(mut self, instructions: I) -> Self
-    where
-        I: IntoIterator<Item = NewCustomInstruction>,
-    {
-        self.req.custom_instructions = instructions.into_iter().collect();
-        self
-    }
-
-    /// Extra body fields, added last; a field the SDK also sets is replaced.
-    /// Values are sent as given, `null` included.
-    pub fn extra_body_parameters<K: Into<String>>(
+    /// Custom instructions to create with the list.
+    pub fn custom_instructions(
         mut self,
-        params: impl IntoIterator<Item = (K, Value)>,
+        instructions: impl IntoIterator<Item = CustomInstructionInput>,
     ) -> Self {
-        extend_extra(&mut self.extra, params);
+        self.req.custom_instructions = Some(instructions.into_iter().collect());
         self
     }
 
-    /// Create the style rule list.
-    pub async fn send(self) -> Result<StyleRule, Error> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the style rule list.
+    pub async fn send(self) -> Result<StyleRuleInfo, Error> {
+        if self.req.name.is_empty() {
+            return Err(Error::Argument("name must not be empty".to_string()));
+        }
+        if self.req.language.is_empty() {
+            return Err(Error::Argument("language must not be empty".to_string()));
+        }
+        for instruction in self.req.custom_instructions.iter().flatten() {
+            check_source_language(instruction.source_language.as_deref())?;
+        }
         self.client
             .send_with_extra(
                 Method::POST,
@@ -1600,17 +1764,131 @@ struct CreateStyleRuleRequest {
     name: String,
     language: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    configured_rules: Option<serde_json::Value>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    custom_instructions: Vec<NewCustomInstruction>,
+    configured_rules: Option<ConfiguredRules>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    custom_instructions: Option<Vec<CustomInstructionInput>>,
 }
 
-/// Body of `PUT /v3/style_rules/{id}/configured_rules`.
-#[derive(Serialize)]
-struct ConfiguredRulesRequest {
-    configured_rules: serde_json::Value,
+/// A pending request from [`DeepLClient::update_style_rule_name`].
+#[must_use = "a style rule list is only renamed when you call .send().await"]
+pub struct UpdateStyleRuleName<'a> {
+    client: &'a DeepLClient,
+    style_rule: StyleRuleRef,
+    name: String,
+    extra: Map<String, Value>,
 }
 
+impl UpdateStyleRuleName<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then rename the style rule list.
+    pub async fn send(self) -> Result<StyleRuleInfo, Error> {
+        let path = style_rule_path(&self.style_rule, "")?;
+        if self.name.is_empty() {
+            return Err(Error::Argument("name must not be empty".to_string()));
+        }
+        let body = NameBody { name: self.name };
+        self.client
+            .send_with_extra(Method::PATCH, &path, &body, &self.extra, RetryClass::Full)
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_style_rule_configured_rules`].
+#[must_use = "the rules are only replaced when you call .send().await"]
+pub struct UpdateStyleRuleConfiguredRules<'a> {
+    client: &'a DeepLClient,
+    style_rule: StyleRuleRef,
+    configured_rules: ConfiguredRules,
+    extra: Map<String, Value>,
+}
+
+impl UpdateStyleRuleConfiguredRules<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then replace the configured rules.
+    pub async fn send(self) -> Result<StyleRuleInfo, Error> {
+        let path = style_rule_path(&self.style_rule, "/configured_rules")?;
+        self.client
+            .send_with_extra(
+                Method::PUT,
+                &path,
+                &self.configured_rules,
+                &self.extra,
+                RetryClass::Full,
+            )
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::create_style_rule_custom_instruction`].
+#[must_use = "a custom instruction is only created when you call .send().await"]
+pub struct CreateStyleRuleCustomInstruction<'a> {
+    client: &'a DeepLClient,
+    style_rule: StyleRuleRef,
+    body: CustomInstructionInput,
+    extra: Map<String, Value>,
+}
+
+impl CreateStyleRuleCustomInstruction<'_> {
+    /// Scope the instruction to one source language.
+    pub fn source_language(mut self, lang: impl Into<String>) -> Self {
+        self.body.source_language = Some(lang.into());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the custom instruction.
+    pub async fn send(self) -> Result<CustomInstruction, Error> {
+        let path = style_rule_path(&self.style_rule, "/custom_instructions")?;
+        self.body.check()?;
+        self.client
+            .send_with_extra(
+                Method::POST,
+                &path,
+                &self.body,
+                &self.extra,
+                RetryClass::Create,
+            )
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_style_rule_custom_instruction`].
+#[must_use = "a custom instruction is only updated when you call .send().await"]
+pub struct UpdateStyleRuleCustomInstruction<'a> {
+    client: &'a DeepLClient,
+    style_rule: StyleRuleRef,
+    instruction: CustomInstructionRef,
+    body: CustomInstructionInput,
+    extra: Map<String, Value>,
+}
+
+impl UpdateStyleRuleCustomInstruction<'_> {
+    /// Scope the instruction to one source language.
+    pub fn source_language(mut self, lang: impl Into<String>) -> Self {
+        self.body.source_language = Some(lang.into());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then replace the custom instruction.
+    pub async fn send(self) -> Result<CustomInstruction, Error> {
+        let path = custom_instruction_path(&self.style_rule, &self.instruction)?;
+        self.body.check()?;
+        self.client
+            .send_with_extra(
+                Method::PUT,
+                &path,
+                &self.body,
+                &self.extra,
+                RetryClass::Full,
+            )
+            .await
+    }
+}
 #[derive(Serialize)]
 struct TranslateRequest {
     text: Vec<String>,
@@ -1832,21 +2110,6 @@ impl DeepLClient {
         self.send_with_extra(Method::PUT, path, &body, extra, RetryClass::Full)
             .await
     }
-}
-
-/// The `extra_body_parameters` setter of a builder with an `extra` field.
-macro_rules! extra_body_parameters_setter {
-    () => {
-        /// Extra body fields, added last; a field the SDK also sets is
-        /// replaced. Values are sent as given, `null` included.
-        pub fn extra_body_parameters<K: Into<String>>(
-            mut self,
-            params: impl IntoIterator<Item = (K, Value)>,
-        ) -> Self {
-            extend_extra(&mut self.extra, params);
-            self
-        }
-    };
 }
 
 /// A pending request from [`DeepLClient::create_multilingual_glossary`].
@@ -2263,7 +2526,7 @@ macro_rules! document_option_setters {
             self
         }
 
-        /// Apply a style rule list, by ID or as a [`StyleRule`].
+        /// Apply a style rule list, by ID or as a [`StyleRuleInfo`].
         pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
             self.options.style_rule = Some(style_rule.into().0);
             self

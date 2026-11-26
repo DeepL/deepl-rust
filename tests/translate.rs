@@ -439,7 +439,7 @@ async fn translate_resource_options_accept_the_resource_objects() {
         "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
     }))
     .unwrap();
-    let style_rule: deepl::StyleRule = serde_json::from_value(serde_json::json!({
+    let style_rule: deepl::StyleRuleInfo = serde_json::from_value(serde_json::json!({
         "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519", "name": "s", "language": "de",
         "version": 1, "creation_time": "2026-11-26T00:00:00Z", "updated_time": "2026-11-26T00:00:00Z"
     }))

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -576,8 +576,13 @@ pub(crate) struct WriteResponse {
     pub improvements: Vec<WriteResult>,
 }
 
-/// A custom instruction within a style rule list: a free-text directive (with
-/// an optional source language) that supplements the configured rules.
+/// The configured rules of a style rule list: category → rule → option, in
+/// the wire shape (e.g. `dates_and_times` → `calendar_era` → `use_bc_and_ad`).
+/// Open: categories, rules and options are sent and returned as given.
+pub type ConfiguredRules = BTreeMap<String, BTreeMap<String, String>>;
+
+/// A custom instruction of a style rule list: a free-text directive, optionally
+/// scoped to one source language, that supplements the configured rules.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CustomInstruction {
     /// The server-assigned instruction ID.
@@ -586,7 +591,8 @@ pub struct CustomInstruction {
     pub label: String,
     /// The instruction text applied during translation.
     pub prompt: String,
-    /// The source language the instruction applies to, if scoped to one.
+    /// The source language the instruction applies to; `None` for every
+    /// source language.
     #[serde(default)]
     pub source_language: Option<String>,
 }
@@ -594,34 +600,33 @@ pub struct CustomInstruction {
 /// A style rule list (`/v3/style_rules`): named, per-language formatting and
 /// spelling conventions plus optional [`CustomInstruction`]s.
 ///
-/// `configured_rules` is an open, server-defined vocabulary, kept as an opaque
-/// JSON object rather than typed. `configured_rules` and `custom_instructions`
-/// are present on detail responses but omitted from a non-detailed list.
+/// `configured_rules` and `custom_instructions` are present on detailed
+/// responses and `None` in a list fetched without `detailed(true)`.
 #[derive(Debug, Clone, Deserialize)]
-pub struct StyleRule {
-    /// The style rule list ID (a UUID; the `style_id` used by `translate_text`).
+pub struct StyleRuleInfo {
+    /// The style rule list ID (the `style_id` sent by `translate_text`).
     pub style_id: String,
     /// The human-readable name.
     pub name: String,
+    /// When the list was created.
+    pub creation_time: DateTime<Utc>,
+    /// When the list was last changed.
+    pub updated_time: DateTime<Utc>,
     /// The language the rules apply to.
     pub language: String,
-    /// A monotonically increasing revision counter.
+    /// The revision, increased by every change.
     pub version: u64,
-    /// The ISO-8601 creation timestamp.
-    pub creation_time: String,
-    /// The ISO-8601 last-update timestamp.
-    pub updated_time: String,
-    /// The configured rules, as an opaque object (detail responses only).
+    /// The configured rules (detailed responses only).
     #[serde(default)]
-    pub configured_rules: Option<serde_json::Value>,
-    /// The custom instructions (detail responses only).
+    pub configured_rules: Option<ConfiguredRules>,
+    /// The custom instructions (detailed responses only).
     #[serde(default)]
     pub custom_instructions: Option<Vec<CustomInstruction>>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct StyleRuleList {
-    pub style_rules: Vec<StyleRule>,
+    pub style_rules: Vec<StyleRuleInfo>,
 }
 
 /// A translation memory, as returned by `GET /v3/translation_memories`.
@@ -897,10 +902,18 @@ resource_ref! {
 }
 
 resource_ref! {
-    /// A style rule list, by ID or as a [`StyleRule`]. Options that take one
-    /// accept `impl Into<StyleRuleRef>`.
+    /// A style rule list, by ID or as a [`StyleRuleInfo`]. Methods and
+    /// options that take one accept `impl Into<StyleRuleRef>`.
     pub struct StyleRuleRef;
-    StyleRule => style_id
+    StyleRuleInfo => style_id
+}
+
+resource_ref! {
+    /// A custom instruction of a style rule list, by ID or as a
+    /// [`CustomInstruction`]. Methods that take one accept
+    /// `impl Into<CustomInstructionRef>`.
+    pub struct CustomInstructionRef;
+    CustomInstruction => id
 }
 
 resource_ref! {
