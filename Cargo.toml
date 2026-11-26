@@ -6,7 +6,7 @@ rust-version = "1.86"
 description = "Idiomatic, async-first Rust client for the DeepL API"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/DeepLcom/deepl-rust"
+repository = "https://github.com/DeepL/deepl-rust"
 keywords = ["deepl", "translation", "api", "async"]
 categories = ["api-bindings"]
 
