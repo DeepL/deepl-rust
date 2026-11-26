@@ -9,7 +9,7 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
 - **Write** (rephrase and correct), style rules, style profiles, spoken
-  terms, and translation memories (metadata, segments, import and export jobs)
+  terms, and translation memories (metadata, segments, TMX import and export)
 - **Languages and usage** lookup
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
@@ -552,7 +552,28 @@ U+2028, U+2029). The trimmed terms are sent.
 A translation memory stores source segments with their translations; pass
 one to `translate_text(..).translation_memory(..)`. A translation memory is
 created by importing a TMX file and read back by exporting it, both as
-background jobs.
+background jobs. The file helpers run a whole job in one call:
+
+```rust
+use std::time::Duration;
+
+// Import: create the job, upload the file, wait until the job completes.
+let job = client
+    .import_translation_memory_from_filepath("legal.tmx")
+    .display_name("Legal")
+    .timeout(Duration::from_secs(300))
+    .send()
+    .await?;
+let id = job.result().and_then(|r| r.translation_memory_id.clone());
+
+// Export: create the job, wait until it completes, download the file.
+client
+    .export_translation_memory_to_filepath("a74d88fb-ed2a-4943-a664-a4512398b994", "legal-export.tmx")
+    .send()
+    .await?;
+```
+
+The other calls:
 
 ```rust
 let tm = client.get_translation_memory("a74d88fb-ed2a-4943-a664-a4512398b994").await?;
@@ -575,19 +596,31 @@ loop {
     }
 }
 
-// Export: create the job, then poll it for the download URL.
+// Export step by step: create the job, wait for it, download the file.
 let export = client.create_translation_memory_export(&tm).await?;
-let job = client.get_translation_memory_job(export.job_id.as_str()).await?;
-if job.done() {
-    println!("{:?}", job.result().and_then(|r| r.download_url.as_deref()));
-}
+let job = client
+    .wait_until_translation_memory_job_done(export.job_id.as_str())
+    .send()
+    .await?;
+client.download_translation_memory_export(&job, "legal-export.tmx").await?;
+
+// Import step by step: create the job, upload the file, wait for it.
+let content = std::fs::read("legal.tmx")?;
+let import = client
+    .create_translation_memory_import("legal.tmx", content.len() as u64)
+    .send()
+    .await?;
+client.upload_translation_memory_file(&import, content).send().await?;
+let job = client
+    .wait_until_translation_memory_job_done(import.job_id.as_str())
+    .timeout(Duration::from_secs(300))
+    .send()
+    .await?;
 ```
 
-To import, `create_translation_memory_import(file_name, content_length)`
-returns a `TranslationMemoryImport`; `PUT` the TMX file to its `upload_url`
-(a pre-signed storage URL: send no DeepL `Authorization` header), then poll
-`get_translation_memory_job(..)` until `done()`. The result's
-`translation_memory_id` is the new translation memory.
+The `translation_memory_id` in the result of a completed import is the new
+translation memory. The API notices an upload with a delay, so an import job
+reports `awaiting_input` for a while after the upload.
 
 Methods take the translation memory as its ID or a `TranslationMemoryInfo`,
 and the job as its ID or a `TranslationMemoryJob`.
@@ -601,11 +634,41 @@ and the job as its ID or a `TranslationMemoryJob`.
 | `create_translation_memory_import(file_name, content_length)` with `content_type(..)` (the API defaults to `application/xml`) and `display_name(..)` | `TranslationMemoryImport` |
 | `create_translation_memory_export(translation_memory)` | `TranslationMemoryExport` |
 | `get_translation_memory_job(job)` | `TranslationMemoryJob` |
+| `upload_translation_memory_file(translation_memory_import, content)` with `content_type(..)` (default `application/xml`); the import is a `TranslationMemoryImport` or its upload URL | `()` |
+| `wait_until_translation_memory_job_done(job)` with `timeout(..)` | the completed `TranslationMemoryJob` |
+| `download_translation_memory_export(&job, output)` | `()` |
+| `import_translation_memory_from_filepath(input)` with `display_name(..)`, `content_type(..)`, `timeout(..)` and `extra_body_parameters(..)` | the completed `TranslationMemoryJob` |
+| `export_translation_memory_to_filepath(translation_memory, output)` with `timeout(..)` | the completed `TranslationMemoryJob` |
 
-The list methods and `create_translation_memory_import` return builders:
-finish them with `.send().await`; the import builder has
-`extra_body_parameters(..)`. The import and export requests are retried only
-when they were not sent, so a retry never creates a second job.
+The list methods, `create_translation_memory_import`, the upload, the wait
+and the file helpers return builders: finish them with `.send().await`. The
+import and export requests are retried only when they were not sent, so a
+retry never creates a second job.
+
+The waits check the job status every 5 s and return the job once it
+completes. A failed or expired job is `Error::Api` with the job's error
+message; `timeout(..)` limits the wait (default: none; zero checks once) and
+running out of time is `Error::Api` too. An import whose file is never
+uploaded does not finish on its own.
+
+The upload and download URLs are pre-signed storage URLs, not the DeepL API:
+their requests carry no `Authorization` header and none of the client's
+`headers(..)`, only its `User-Agent`. An error answer from them is always
+`Error::Api` with its HTTP status, never `Error::NotFound` or another DeepL
+API variant; `should_retry()` is true for 429 and 5xx. Both are retried like
+reads. `download_translation_memory_export` and
+`export_translation_memory_to_filepath` create the output file before any
+request, fail if it exists, and remove it if the download fails;
+`download_translation_memory_export` returns `Error::Api` if the job has no
+download URL (not completed, or not an export).
+
+`import_translation_memory_from_filepath` returns `Error::Argument` if the
+input file does not exist. Every other failure of the two file helpers is an
+`Error::TranslationMemoryJob { job_id, job, source }` wrapping the cause:
+`job_id` is set once the job was created and `job` holds the last status
+fetched, so the job can be resumed with
+`wait_until_translation_memory_job_done`. `status()` and `should_retry()`
+report the cause's.
 `TranslationMemoryExport::reused_existing` is true when the API reused a
 recent export of the same translation memory instead of starting a new one.
 
@@ -616,8 +679,9 @@ A `TranslationMemoryJob` flattens the API's nested objects: `display_name`,
 the job completed, `ok()` is false once it failed or expired.
 
 Each method returns `Error::Argument` without sending a request for an empty
-translation memory ID or job ID, and `create_translation_memory_import` for
-an empty file name or a `content_length` of 0.
+translation memory ID or job ID, `create_translation_memory_import` for an
+empty file name or a `content_length` of 0, and
+`upload_translation_memory_file` for an empty upload URL.
 
 ### Enum values
 
@@ -661,9 +725,10 @@ the call could succeed.
 | `Error::Api { status, message, should_retry }` | 400, any other status, or a response that does not parse |
 | `Error::Connection { message, should_retry }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument(_)` | an invalid argument, raised before any request |
-| `Error::Io(_)` | local file read/write failure (document APIs) |
+| `Error::Io(_)` | local file read/write failure (document and translation memory file APIs) |
 | `Error::DocumentNotReady { message }` | 503 on a document download: the translation is not done |
 | `Error::DocumentTranslation { handle, source }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
+| `Error::TranslationMemoryJob { job_id, job, source }` | any failure of `import_translation_memory_from_filepath` (except a missing input file) or `export_translation_memory_to_filepath`; the job ID is kept once the job was created |
 
 ### Configuration
 

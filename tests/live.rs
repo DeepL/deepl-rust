@@ -388,24 +388,6 @@ segtype=\"sentence\" o-tmf=\"plain\" adminlang=\"en\" srclang=\"en\" datatype=\"
 <body><tu><tuv xml:lang=\"en\"><seg>Segment number 1</seg></tuv>\
 <tuv xml:lang=\"de\"><seg>Segment Nummer 1</seg></tuv></tu></body></tmx>\n";
 
-/// Poll a translation memory job every 5 s until it is done; panics if it
-/// fails or is not done within 150 s.
-async fn wait_for_tm_job(client: &DeepLClient, job_id: &str) -> deepl::TranslationMemoryJob {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
-    loop {
-        let job = client.get_translation_memory_job(job_id).await.unwrap();
-        if job.done() {
-            return job;
-        }
-        assert!(job.ok(), "translation memory job failed: {job:?}");
-        assert!(
-            std::time::Instant::now() < deadline,
-            "translation memory job not done in time: {job:?}"
-        );
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-    }
-}
-
 /// The ID of the translation memory an import job created, polling the job
 /// for up to 300 s; `None` if it fails, expires or does not finish in time.
 async fn import_result_id(client: &DeepLClient, job_id: &str) -> Option<String> {
@@ -425,38 +407,39 @@ async fn import_result_id(client: &DeepLClient, job_id: &str) -> Option<String> 
     None
 }
 
-/// One translation memory flow: create an import job, upload the file to its
-/// pre-signed URL with a plain PUT, poll the job, get, list, list segments,
-/// create an export job, poll it, delete.
+/// One translation memory flow: import a TMX file (create the job, upload to
+/// its pre-signed URL, wait), get, list, list segments, export (create the
+/// job, wait, download), delete.
 #[tokio::test]
 async fn live_translation_memory_flow() {
     let Some(client) = live_client() else { return };
     let name = unique_name("translationMemory");
     let created_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let import_job_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let dir = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(&dir).unwrap();
 
     let (c, id_slot, job_slot) = (client.clone(), created_id.clone(), import_job_id.clone());
+    let files = dir.clone();
     let outcome = tokio::spawn(async move {
-        let import = c
-            .create_translation_memory_import("example.tmx", EXAMPLE_TMX.len() as u64)
+        let input = files.join("example.tmx");
+        std::fs::write(&input, EXAMPLE_TMX).unwrap();
+        let imported = c
+            .import_translation_memory_from_filepath(&input)
             .display_name(&name)
+            .timeout(std::time::Duration::from_secs(300))
             .send()
-            .await
-            .unwrap();
-        eprintln!("live translation memory import job: {}", import.job_id);
-        *job_slot.lock().unwrap() = Some(import.job_id.clone());
-        assert!(!import.upload_url.is_empty());
-
-        let upload = reqwest::Client::new()
-            .put(&import.upload_url)
-            .header("Content-Type", "application/xml")
-            .body(EXAMPLE_TMX)
-            .send()
-            .await
-            .unwrap();
-        assert!(upload.status().is_success(), "upload: {}", upload.status());
-
-        let job = wait_for_tm_job(&c, &import.job_id).await;
+            .await;
+        let job = match imported {
+            Ok(job) => job,
+            Err(deepl::Error::TranslationMemoryJob { job_id, source, .. }) => {
+                *job_slot.lock().unwrap() = job_id;
+                panic!("import failed: {source}");
+            }
+            Err(e) => panic!("import failed: {e}"),
+        };
+        eprintln!("live translation memory import job: {}", job.job_id);
+        *job_slot.lock().unwrap() = Some(job.job_id.clone());
         assert_eq!(job.operation, "import");
         let id = job
             .result()
@@ -509,9 +492,18 @@ async fn live_translation_memory_flow() {
 
         let exported = c.create_translation_memory_export(&fetched).await.unwrap();
         assert_eq!(exported.translation_memory_id.as_deref(), Some(id.as_str()));
-        let export_job = wait_for_tm_job(&c, &exported.job_id).await;
+        let export_job = c
+            .wait_until_translation_memory_job_done(exported.job_id.as_str())
+            .timeout(std::time::Duration::from_secs(150))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(export_job.operation, "export");
-        assert!(export_job.result().unwrap().download_url.is_some());
+        let downloaded = files.join("downloaded.tmx");
+        c.download_translation_memory_export(&export_job, &downloaded)
+            .await
+            .unwrap();
+        assert!(std::fs::metadata(&downloaded).unwrap().len() > 0);
 
         c.delete_translation_memory(&fetched).await.unwrap();
         assert!(matches!(
@@ -535,6 +527,7 @@ async fn live_translation_memory_flow() {
             Err(e) => eprintln!("live translation memory cleanup failed: {e}"),
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
     outcome.expect("live translation memory flow assertions should hold");
 }
 

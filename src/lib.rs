@@ -5,7 +5,8 @@
 //! tag handling, glossary, style, …), the read endpoints (languages, language
 //! resources, usage, glossary languages), document translation, multilingual glossary
 //! management, text improvement (write/rephrase), style rule lists, style
-//! profiles, spoken terms, and translation memories.
+//! profiles, spoken terms, and translation memories (including TMX file import
+//! and export).
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
@@ -28,14 +29,15 @@ pub use client::{
     CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateSpokenTerms,
     CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
     CreateTranslationMemoryImport, CustomInstructionInput, DeepLClient, DeepLClientBuilder,
-    GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles, ListTranslationMemories,
+    ExportTranslationMemoryToFilepath, GetAllStyleRules, GetLanguagesForResource,
+    ImportTranslationMemoryFromFilepath, ListStyleProfiles, ListTranslationMemories,
     ListTranslationMemorySegments, RephraseText, ReplaceMultilingualGlossaryDictionary,
     ReplaceMultilingualGlossaryDictionaryFromCsv, ReplaceSpokenTermsList, TranslateDocument,
     TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
     UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
     UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName, UpdateSpokenTerms,
     UpdateStyleProfile, UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction,
-    UpdateStyleRuleName,
+    UpdateStyleRuleName, UploadTranslationMemoryFile, WaitUntilTranslationMemoryJobDone,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
@@ -47,11 +49,11 @@ pub use types::{
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
     SpokenTerms, SpokenTermsEntries, SpokenTermsList, SpokenTermsRef, StyleProfile,
     StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslationMemoryExport, TranslationMemoryImport, TranslationMemoryInfo, TranslationMemoryJob,
-    TranslationMemoryJobRef, TranslationMemoryJobResult, TranslationMemoryJobStatus,
-    TranslationMemoryRef, TranslationMemorySegment, TranslationMemorySegments,
-    TranslationMemoryTargetSegment, Usage, UsageDetail, UsageProduct, WriteResult, WritingStyle,
-    WritingTone,
+    TranslationMemoryExport, TranslationMemoryImport, TranslationMemoryImportRef,
+    TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobRef,
+    TranslationMemoryJobResult, TranslationMemoryJobStatus, TranslationMemoryRef,
+    TranslationMemorySegment, TranslationMemorySegments, TranslationMemoryTargetSegment, Usage,
+    UsageDetail, UsageProduct, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

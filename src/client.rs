@@ -24,12 +24,13 @@ use crate::types::{
     SpokenTermsEntriesWire, SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileList,
     StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef, TagHandlingMode,
     TagHandlingVersion, TextResult, TranslateResponse, TranslationMemoryExport,
-    TranslationMemoryExportWire, TranslationMemoryImport, TranslationMemoryInfo,
-    TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryList, TranslationMemoryRef,
-    TranslationMemorySegments, Usage, WriteResponse, WriteResult, WritingStyle, WritingTone,
+    TranslationMemoryExportWire, TranslationMemoryImport, TranslationMemoryImportRef,
+    TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryList,
+    TranslationMemoryRef, TranslationMemorySegments, Usage, WriteResponse, WriteResult,
+    WritingStyle, WritingTone,
 };
 
-/// Wait between document status requests.
+/// Wait between document and translation memory job status requests.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
@@ -45,6 +46,8 @@ const DEFAULT_MAX_RETRIES: u32 = 5;
 #[derive(Clone)]
 pub struct DeepLClient {
     http: reqwest::Client,
+    /// For pre-signed storage URLs: sends only the `User-Agent`.
+    storage: reqwest::Client,
     base_url: String,
     sleeper: Arc<dyn Sleeper>,
     retry: RetrySettings,
@@ -1116,6 +1119,208 @@ impl DeepLClient {
         }
         let path = format!("/v3/translation_memories/jobs/{}", segment(&job.0));
         self.get_json(&path, &[]).await
+    }
+
+    /// Upload a TMX file to the upload URL of an import job, given as the
+    /// [`TranslationMemoryImport`] from
+    /// [`create_translation_memory_import`](Self::create_translation_memory_import)
+    /// or as the URL. Chain
+    /// [`content_type`](UploadTranslationMemoryFile::content_type), then call
+    /// [`send`](UploadTranslationMemoryFile::send).
+    ///
+    /// The upload URL is a pre-signed storage URL, not the DeepL API: the
+    /// request carries no `Authorization` header and none of the client's
+    /// [`headers`](DeepLClientBuilder::headers), only its `User-Agent`. The
+    /// API notices the upload with a delay, so the job reports
+    /// [`AwaitingInput`](crate::TranslationMemoryJobStatus::AwaitingInput) for
+    /// a while afterwards.
+    pub fn upload_translation_memory_file(
+        &self,
+        translation_memory_import: impl Into<TranslationMemoryImportRef>,
+        content: impl Into<Vec<u8>>,
+    ) -> UploadTranslationMemoryFile<'_> {
+        UploadTranslationMemoryFile {
+            client: self,
+            upload_url: translation_memory_import.into(),
+            content: content.into(),
+            content_type: None,
+        }
+    }
+
+    /// Wait until a translation memory job completes, checking its status
+    /// every 5 s, by ID or as a [`TranslationMemoryJob`]. Chain
+    /// [`timeout`](WaitUntilTranslationMemoryJobDone::timeout), then call
+    /// [`send`](WaitUntilTranslationMemoryJobDone::send).
+    ///
+    /// An import job whose file is never uploaded does not finish on its own;
+    /// set a timeout when that can happen.
+    pub fn wait_until_translation_memory_job_done(
+        &self,
+        job: impl Into<TranslationMemoryJobRef>,
+    ) -> WaitUntilTranslationMemoryJobDone<'_> {
+        WaitUntilTranslationMemoryJobDone {
+            client: self,
+            job: job.into(),
+            timeout: None,
+        }
+    }
+
+    /// Download the TMX file of a completed export job to `output`, streamed
+    /// in chunks. The file must not exist yet; it is created before any
+    /// request and removed if the download fails. Like the upload, the
+    /// download URL is a pre-signed storage URL: no `Authorization` header and
+    /// none of the client's headers are sent, only its `User-Agent`.
+    ///
+    /// Returns [`Error::Api`] without a status if the job has no download URL
+    /// (it has not completed, or is not an export), and [`Error::Io`] without
+    /// sending a request if `output` exists or cannot be created. An error
+    /// answer of the download URL is always [`Error::Api`] with its status,
+    /// never one of the DeepL API variants such as [`Error::NotFound`].
+    pub async fn download_translation_memory_export(
+        &self,
+        job: &TranslationMemoryJob,
+        output: impl AsRef<Path>,
+    ) -> Result<(), Error> {
+        let url = download_url(job)?;
+        let (output, file) = NewOutput::create(output.as_ref()).await?;
+        self.download_storage_into(url, &file).await?;
+        drop(file);
+        output.keep();
+        Ok(())
+    }
+
+    /// Import the TMX file at `input` as a new translation memory: create the
+    /// import job, upload the file and wait until the job completes. The file
+    /// name sent is the last component of `input`. Chain options, then call
+    /// [`send`](ImportTranslationMemoryFromFilepath::send).
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let job = client
+    ///     .import_translation_memory_from_filepath("legal.tmx")
+    ///     .display_name("Legal")
+    ///     .send()
+    ///     .await?;
+    /// println!("{:?}", job.result().and_then(|r| r.translation_memory_id.as_deref()));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn import_translation_memory_from_filepath(
+        &self,
+        input: impl AsRef<Path>,
+    ) -> ImportTranslationMemoryFromFilepath<'_> {
+        ImportTranslationMemoryFromFilepath {
+            client: self,
+            input: input.as_ref().to_path_buf(),
+            content_type: None,
+            display_name: None,
+            timeout: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Export a translation memory, by ID or as a [`TranslationMemoryInfo`],
+    /// to a TMX file at `output`: create the export job, wait until it
+    /// completes and download the file. Chain
+    /// [`timeout`](ExportTranslationMemoryToFilepath::timeout), then call
+    /// [`send`](ExportTranslationMemoryToFilepath::send).
+    pub fn export_translation_memory_to_filepath(
+        &self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+        output: impl AsRef<Path>,
+    ) -> ExportTranslationMemoryToFilepath<'_> {
+        ExportTranslationMemoryToFilepath {
+            client: self,
+            translation_memory: translation_memory.into(),
+            output: output.as_ref().to_path_buf(),
+            timeout: None,
+        }
+    }
+
+    async fn upload_storage(
+        &self,
+        upload_url: &str,
+        content: bytes::Bytes,
+        content_type: &str,
+    ) -> Result<(), Error> {
+        if upload_url.is_empty() {
+            return Err(Error::Argument("upload_url must not be empty".to_string()));
+        }
+        let length = content.len();
+        retry::send(self.sleeper.as_ref(), &self.retry, RetryClass::Full, || {
+            self.storage
+                .put(upload_url)
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .header(reqwest::header::CONTENT_LENGTH, length)
+                .body(reqwest::Body::wrap(retry::ProgressBody::new(
+                    content.clone(),
+                )))
+        })
+        .await
+        .map_err(|e| e.into_storage_error("uploading the translation memory file failed"))?;
+        Ok(())
+    }
+
+    async fn download_storage_into(&self, url: &str, file: &tokio::fs::File) -> Result<(), Error> {
+        retry::receive(
+            self.sleeper.as_ref(),
+            &self.retry,
+            RetryClass::Full,
+            || self.storage.get(url),
+            |resp| write_body(resp, file),
+        )
+        .await
+        .map_err(|e| e.into_storage_error("downloading the translation memory export failed"))
+    }
+
+    /// Poll a translation memory job until it completes; `last` holds the last
+    /// status fetched, for the file helpers' error.
+    async fn wait_until_translation_memory_job_completed(
+        &self,
+        job: TranslationMemoryJobRef,
+        timeout: Option<Duration>,
+        last: &mut Option<TranslationMemoryJob>,
+    ) -> Result<TranslationMemoryJob, Error> {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut current = self.get_translation_memory_job(job).await?;
+        loop {
+            *last = Some(current.clone());
+            if current.done() {
+                return Ok(current);
+            }
+            if !current.ok() {
+                let message = match current.result() {
+                    Some(r) => match r.error_message.as_deref() {
+                        Some(m) if !m.is_empty() => m.to_string(),
+                        _ => format!("translation memory job {}", r.status.as_str()),
+                    },
+                    None => "translation memory job failed".to_string(),
+                };
+                return Err(Error::Api {
+                    status: None,
+                    message,
+                    should_retry: false,
+                });
+            }
+            let mut wait = POLL_INTERVAL;
+            if let (Some(deadline), Some(timeout)) = (deadline, timeout) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(Error::Api {
+                        status: None,
+                        message: format!(
+                            "translation memory job not done within the timeout of {timeout:?}"
+                        ),
+                        should_retry: false,
+                    });
+                }
+                wait = wait.min(left);
+            }
+            self.sleeper.sleep(wait).await;
+            current = self
+                .get_translation_memory_job(current.job_id.as_str())
+                .await?;
+        }
     }
 
     /// Translate the document at `input` into `target_lang` and write the
@@ -2402,6 +2607,20 @@ fn translation_memory_path(
     ))
 }
 
+/// The download URL of a completed export job.
+fn download_url(job: &TranslationMemoryJob) -> Result<&str, Error> {
+    match job.result().and_then(|r| r.download_url.as_deref()) {
+        Some(url) if !url.is_empty() => Ok(url),
+        _ => Err(Error::Api {
+            status: None,
+            message: "the translation memory job has no download URL; it has not completed \
+                      or is not an export"
+                .to_string(),
+            should_retry: false,
+        }),
+    }
+}
+
 /// A pending request from [`DeepLClient::list_translation_memories`].
 #[must_use = "nothing is sent until you call .send().await"]
 pub struct ListTranslationMemories<'a> {
@@ -2576,6 +2795,242 @@ impl CreateTranslationMemoryImport<'_> {
                 RetryClass::Create,
             )
             .await
+    }
+}
+
+/// The content type the file helpers upload with unless one is set.
+const TMX_CONTENT_TYPE: &str = "application/xml";
+
+/// A pending upload from [`DeepLClient::upload_translation_memory_file`].
+#[must_use = "nothing is uploaded until you call .send().await"]
+pub struct UploadTranslationMemoryFile<'a> {
+    client: &'a DeepLClient,
+    upload_url: TranslationMemoryImportRef,
+    content: Vec<u8>,
+    content_type: Option<String>,
+}
+
+impl UploadTranslationMemoryFile<'_> {
+    /// The content type of the file; it must match the one declared when the
+    /// import job was created. Default: `application/xml`.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// Upload the file with a `PUT`. Any 2xx answer is success.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the upload URL
+    /// is empty. An error answer of the upload URL is always [`Error::Api`]
+    /// with its status ([`should_retry`](Error::should_retry) for 429 and
+    /// 5xx), never one of the DeepL API variants such as [`Error::NotFound`].
+    pub async fn send(self) -> Result<(), Error> {
+        let content_type = self.content_type.as_deref().unwrap_or(TMX_CONTENT_TYPE);
+        self.client
+            .upload_storage(&self.upload_url.0, self.content.into(), content_type)
+            .await
+    }
+}
+
+/// A pending wait from [`DeepLClient::wait_until_translation_memory_job_done`].
+#[must_use = "nothing is waited for until you call .send().await"]
+pub struct WaitUntilTranslationMemoryJobDone<'a> {
+    client: &'a DeepLClient,
+    job: TranslationMemoryJobRef,
+    timeout: Option<Duration>,
+}
+
+impl WaitUntilTranslationMemoryJobDone<'_> {
+    /// Limit the wait. Default: no limit. Zero checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Check the status every 5 s until the job is
+    /// [`Completed`](crate::TranslationMemoryJobStatus::Completed), and return
+    /// the completed job. Any other status, including one this crate does not
+    /// know, keeps the wait going.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the job ID is
+    /// empty, [`Error::Api`] with the job's error message if it fails or
+    /// expires, and [`Error::Api`] if the timeout expires first. The last wait
+    /// is cut so the call never runs past the timeout.
+    pub async fn send(self) -> Result<TranslationMemoryJob, Error> {
+        self.client
+            .wait_until_translation_memory_job_completed(self.job, self.timeout, &mut None)
+            .await
+    }
+}
+
+/// A pending import from
+/// [`DeepLClient::import_translation_memory_from_filepath`]: create the
+/// import job, upload the file, wait until the job completes. Add options with
+/// the chainable setters, then call
+/// [`send`](ImportTranslationMemoryFromFilepath::send).
+#[must_use = "nothing is imported until you call .send().await"]
+pub struct ImportTranslationMemoryFromFilepath<'a> {
+    client: &'a DeepLClient,
+    input: PathBuf,
+    content_type: Option<String>,
+    display_name: Option<String>,
+    timeout: Option<Duration>,
+    extra: Map<String, Value>,
+}
+
+impl ImportTranslationMemoryFromFilepath<'_> {
+    /// The content type of the file. Default: `application/xml`, which is
+    /// right for TMX; sent to the import request only when set.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// The name of the translation memory the import creates.
+    pub fn display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = Some(display_name.into());
+        self
+    }
+
+    /// Limit the wait for the job after the upload. Default: no limit. Zero
+    /// checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Import the file and return the completed job; its
+    /// [`result`](TranslationMemoryJob::result) carries the ID of the new
+    /// translation memory.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if `input` does
+    /// not exist. Every other failure is an [`Error::TranslationMemoryJob`]
+    /// wrapping the cause: an `input` that cannot be read or is empty (before
+    /// any request), and any failure of the job creation, the upload or the
+    /// wait (failure status, timeout). Once the job was created, the error
+    /// carries its ID, and after the first status check the last job status,
+    /// so the import can be resumed with
+    /// [`DeepLClient::wait_until_translation_memory_job_done`].
+    pub async fn send(self) -> Result<TranslationMemoryJob, Error> {
+        let content = match tokio::fs::read(&self.input).await {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(missing_input(&self.input))
+            }
+            Err(e) => return Err(translation_memory_job_error(None, None, Error::Io(e))),
+        };
+        let file_name = self
+            .input
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let content_type = self.content_type.as_deref().unwrap_or(TMX_CONTENT_TYPE);
+        let mut job_id = None;
+        let mut last = None;
+        let result = async {
+            let create = CreateTranslationMemoryImport {
+                client: self.client,
+                file_name,
+                content_length: content.len() as u64,
+                content_type: self.content_type.clone(),
+                display_name: self.display_name.clone(),
+                extra: self.extra.clone(),
+            };
+            let created = create.send().await?;
+            let job = job_id.insert(created.job_id);
+            self.client
+                .upload_storage(&created.upload_url, content.into(), content_type)
+                .await?;
+            self.client
+                .wait_until_translation_memory_job_completed(
+                    job.as_str().into(),
+                    self.timeout,
+                    &mut last,
+                )
+                .await
+        }
+        .await;
+        result.map_err(|e| translation_memory_job_error(job_id, last, e))
+    }
+}
+
+/// A pending export from
+/// [`DeepLClient::export_translation_memory_to_filepath`]: create the export
+/// job, wait until it completes, download the file. Chain
+/// [`timeout`](Self::timeout), then call
+/// [`send`](ExportTranslationMemoryToFilepath::send).
+#[must_use = "nothing is exported until you call .send().await"]
+pub struct ExportTranslationMemoryToFilepath<'a> {
+    client: &'a DeepLClient,
+    translation_memory: TranslationMemoryRef,
+    output: PathBuf,
+    timeout: Option<Duration>,
+}
+
+impl ExportTranslationMemoryToFilepath<'_> {
+    /// Limit the wait for the export job. Default: no limit. Zero checks the
+    /// status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Export the translation memory and return the completed job.
+    ///
+    /// Every failure is an [`Error::TranslationMemoryJob`] wrapping the cause:
+    /// an `output` that exists or cannot be created (before any request), an
+    /// empty translation memory ID, and any failure of the job creation, the
+    /// wait (failure status, timeout) or the download. Once the job was
+    /// created, the error carries its ID, and after the first status check the
+    /// last job status. The output file is removed on failure.
+    pub async fn send(self) -> Result<TranslationMemoryJob, Error> {
+        let (output, file) = NewOutput::create(&self.output)
+            .await
+            .map_err(|e| translation_memory_job_error(None, None, e))?;
+        let mut job_id = None;
+        let mut last = None;
+        let result = async {
+            let created = self
+                .client
+                .create_translation_memory_export(self.translation_memory.clone())
+                .await?;
+            let job = job_id.insert(created.job_id);
+            let completed = self
+                .client
+                .wait_until_translation_memory_job_completed(
+                    job.as_str().into(),
+                    self.timeout,
+                    &mut last,
+                )
+                .await?;
+            self.client
+                .download_storage_into(download_url(&completed)?, &file)
+                .await?;
+            Ok(completed)
+        }
+        .await;
+        match result {
+            Ok(completed) => {
+                drop(file);
+                output.keep();
+                Ok(completed)
+            }
+            Err(e) => Err(translation_memory_job_error(job_id, last, e)),
+        }
+    }
+}
+
+fn translation_memory_job_error(
+    job_id: Option<String>,
+    job: Option<TranslationMemoryJob>,
+    source: Error,
+) -> Error {
+    Error::TranslationMemoryJob {
+        job_id,
+        job: job.map(Box::new),
+        source: Box::new(source),
     }
 }
 
@@ -3782,10 +4237,10 @@ impl DeepLClientBuilder {
     /// Returns [`Error::Argument`] for an empty auth key, a `server_url` or
     /// `proxy` that is not an absolute `http`/`https` URL with a host, or an
     /// invalid header name or value.
-    pub fn build(self) -> Result<DeepLClient, Error> {
+    pub fn build(mut self) -> Result<DeepLClient, Error> {
         let auth_key = AuthKey::new(&self.auth_key)
             .ok_or_else(|| Error::Argument("auth_key must not be empty".to_string()))?;
-        let base_url = match self.server_url {
+        let base_url = match self.server_url.take() {
             Some(url) if is_http_url(&url) => url.trim_end_matches('/').to_string(),
             // The value is left out of the message: it may contain credentials.
             Some(_) => {
@@ -3820,30 +4275,17 @@ impl DeepLClientBuilder {
             headers.insert(name, value);
         }
 
-        let mut http = reqwest::Client::builder()
-            .default_headers(headers)
-            // The attempt timer in the retry loop bounds connection setup too.
-            .connector_layer(retry::PhaseLayer);
-        if let Some(url) = self.proxy {
-            let invalid = || {
-                Error::Argument(
-                    "proxy must be an absolute http or https URL with a host".to_string(),
-                )
-            };
-            if !is_http_url(&url) {
-                return Err(invalid());
-            }
-            http = http.proxy(reqwest::Proxy::all(url).map_err(|_| invalid())?);
+        // Pre-signed storage URLs get the effective User-Agent and nothing else.
+        let mut storage_headers = HeaderMap::new();
+        if let Some(ua) = headers.get(reqwest::header::USER_AGENT) {
+            storage_headers.insert(reqwest::header::USER_AGENT, ua.clone());
         }
-        if self.accept_invalid_certs {
-            http = http.danger_accept_invalid_certs(true);
-        }
-        let http = http
-            .build()
-            .map_err(|e| Error::Argument(e.without_url().to_string()))?;
+        let http = self.http_client(headers)?;
+        let storage = self.http_client(storage_headers)?;
 
         Ok(DeepLClient {
             http,
+            storage,
             base_url,
             sleeper: self.sleeper.unwrap_or_else(|| Arc::new(TokioSleeper)),
             retry: RetrySettings {
@@ -3851,6 +4293,29 @@ impl DeepLClientBuilder {
                 timeout: self.timeout,
             },
         })
+    }
+
+    fn http_client(&self, headers: HeaderMap) -> Result<reqwest::Client, Error> {
+        let mut http = reqwest::Client::builder()
+            .default_headers(headers)
+            // The attempt timer in the retry loop bounds connection setup too.
+            .connector_layer(retry::PhaseLayer);
+        if let Some(url) = &self.proxy {
+            let invalid = || {
+                Error::Argument(
+                    "proxy must be an absolute http or https URL with a host".to_string(),
+                )
+            };
+            if !is_http_url(url) {
+                return Err(invalid());
+            }
+            http = http.proxy(reqwest::Proxy::all(url.as_str()).map_err(|_| invalid())?);
+        }
+        if self.accept_invalid_certs {
+            http = http.danger_accept_invalid_certs(true);
+        }
+        http.build()
+            .map_err(|e| Error::Argument(e.without_url().to_string()))
     }
 }
 

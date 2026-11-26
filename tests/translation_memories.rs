@@ -2,16 +2,21 @@
 //! outgoing request declared, the parsed response, and the argument errors
 //! raised before any request.
 
+use std::collections::VecDeque;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use deepl::{
-    DeepLClient, Error, TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobStatus,
+    DeepLClient, Error, Sleeper, TranslationMemoryImport, TranslationMemoryInfo,
+    TranslationMemoryJob, TranslationMemoryJobStatus,
 };
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const ID: &str = "a74d88fb-ed2a-4943-a664-a4512398b994";
 const JOB_ID: &str = "0f8b6c1e-4d2a-4c77-9a3e-1b5d8c9e2f40";
@@ -581,6 +586,8 @@ async fn invalid_arguments_fail_before_any_request() {
     let c = client(&server);
     let no_id = memory("");
     let no_job_id = job("");
+    let no_upload_url: TranslationMemoryImport =
+        serde_json::from_value(json!({"job_id": JOB_ID, "upload_url": ""})).unwrap();
 
     let cases: Vec<(&str, Call<'_>)> = vec![
         ("get: empty id", call(c.get_translation_memory(""))),
@@ -622,10 +629,770 @@ async fn invalid_arguments_fail_before_any_request() {
             "job: object without id",
             call(c.get_translation_memory_job(&no_job_id)),
         ),
+        (
+            "upload: empty url",
+            call(c.upload_translation_memory_file("", TMX).send()),
+        ),
+        (
+            "upload: import without url",
+            call(c.upload_translation_memory_file(&no_upload_url, TMX).send()),
+        ),
+        (
+            "wait: empty id",
+            call(c.wait_until_translation_memory_job_done("").send()),
+        ),
+        (
+            "wait: object without id",
+            call(c.wait_until_translation_memory_job_done(&no_job_id).send()),
+        ),
     ];
     for (label, future) in cases {
         let err = future.await.expect_err(label);
         assert!(matches!(err, Error::Argument(_)), "{label}: {err:?}");
     }
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+// File transfer, job wait and the file helpers -------------------------------
+
+const TMX: &[u8] = b"<tmx version=\"1.4\"><body/></tmx>";
+const UPLOAD_PATH: &str = "/storage/upload";
+const DOWNLOAD_PATH: &str = "/storage/download";
+
+/// Records requested waits instead of waiting.
+#[derive(Clone, Default)]
+struct RecordingSleeper {
+    delays: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl RecordingSleeper {
+    fn delays(&self) -> Vec<Duration> {
+        self.delays.lock().unwrap().clone()
+    }
+}
+
+impl Sleeper for RecordingSleeper {
+    fn sleep(&self, dur: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        self.delays.lock().unwrap().push(dur);
+        Box::pin(async {})
+    }
+}
+
+fn client_with(server: &MockServer, sleeper: &RecordingSleeper) -> DeepLClient {
+    DeepLClient::builder("k")
+        .server_url(server.uri())
+        .sleeper(Arc::new(sleeper.clone()))
+        .build()
+        .unwrap()
+}
+
+/// Answers each request with the next response; the last one repeats.
+struct Sequence(Mutex<VecDeque<ResponseTemplate>>);
+
+impl Sequence {
+    fn new(responses: impl IntoIterator<Item = ResponseTemplate>) -> Self {
+        Self(Mutex::new(responses.into_iter().collect()))
+    }
+}
+
+impl Respond for Sequence {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let mut queue = self.0.lock().unwrap();
+        if queue.len() > 1 {
+            queue.pop_front().unwrap()
+        } else {
+            queue.front().unwrap().clone()
+        }
+    }
+}
+
+fn job_json(operation: &str, result: Value) -> Value {
+    json!({
+        "job_id": JOB_ID, "product": "translation_memory", "operation": operation,
+        "creation_time": "2026-08-06T15:04:25.223Z", "updated_time": "2026-08-06T15:05:25.223Z",
+        "parameters": {}, "results": [result]
+    })
+}
+
+fn job_status(operation: &str, status: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(job_json(operation, json!({ "status": status })))
+}
+
+/// Mount the job status endpoint answering `responses` in order.
+async fn mount_job(server: &MockServer, responses: Vec<ResponseTemplate>) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v3/translation_memories/jobs/{JOB_ID}")))
+        .and(header("Authorization", "DeepL-Auth-Key k"))
+        .respond_with(Sequence::new(responses))
+        .mount(server)
+        .await;
+}
+
+fn completed_export_json(server: &MockServer) -> Value {
+    job_json(
+        "export",
+        json!({
+            "status": "completed",
+            "download_url": format!("{}{DOWNLOAD_PATH}?sig=x", server.uri()),
+            "expires_at": "2026-08-06T16:05:25.223Z"
+        }),
+    )
+}
+
+fn completed_export(server: &MockServer) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(completed_export_json(server))
+}
+
+fn completed_import() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(job_json(
+        "import",
+        json!({ "status": "completed", "translation_memory_id": ID, "skipped_segment_count": 0 }),
+    ))
+}
+
+async fn mount_storage(
+    server: &MockServer,
+    verb: &str,
+    url_path: &str,
+    response: ResponseTemplate,
+) {
+    Mock::given(method(verb))
+        .and(path(url_path))
+        .respond_with(response)
+        .mount(server)
+        .await;
+}
+
+async fn requests_to(server: &MockServer, url_path: &str) -> Vec<Request> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.url.path() == url_path)
+        .collect()
+}
+
+fn header_value<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    request.headers.get(name).map(|v| v.to_str().unwrap())
+}
+
+/// A path under a fresh temp directory; the file itself does not exist.
+fn temp_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "deepl-rust-tm-{}-{}",
+        std::process::id(),
+        fastrand::u64(..)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+fn input_file(name: &str, content: &[u8]) -> PathBuf {
+    let path = temp_path(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn upload_puts_the_file_with_only_the_user_agent() {
+    let server = MockServer::start().await;
+    mount_storage(&server, "PUT", UPLOAD_PATH, ResponseTemplate::new(200)).await;
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .headers([("X-Trace", "1")])
+        .send_platform_info(false)
+        .app_info("my-app", "1.2.3")
+        .build()
+        .unwrap();
+    let import: TranslationMemoryImport = serde_json::from_value(json!({
+        "job_id": JOB_ID,
+        "upload_url": format!("{}{UPLOAD_PATH}?X-Amz-Signature=a%20b", server.uri()),
+    }))
+    .unwrap();
+
+    client
+        .upload_translation_memory_file(&import, TMX)
+        .send()
+        .await
+        .unwrap();
+
+    let requests = requests_to(&server, UPLOAD_PATH).await;
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.method.as_str(), "PUT");
+    assert_eq!(request.url.query(), Some("X-Amz-Signature=a%20b"));
+    assert_eq!(request.body, TMX);
+    assert_eq!(
+        header_value(request, "content-type"),
+        Some("application/xml")
+    );
+    assert_eq!(
+        header_value(request, "content-length"),
+        Some(TMX.len().to_string().as_str())
+    );
+    assert_eq!(
+        header_value(request, "user-agent"),
+        Some(concat!(
+            "deepl-rust/",
+            env!("CARGO_PKG_VERSION"),
+            " my-app/1.2.3"
+        ))
+    );
+    assert_eq!(header_value(request, "authorization"), None);
+    assert_eq!(header_value(request, "x-trace"), None);
+}
+
+#[tokio::test]
+async fn upload_takes_the_url_and_a_content_type_and_sends_a_caller_user_agent() {
+    let server = MockServer::start().await;
+    mount_storage(&server, "PUT", UPLOAD_PATH, ResponseTemplate::new(201)).await;
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .headers([("User-Agent", "custom/1"), ("Authorization", "Bearer x")])
+        .build()
+        .unwrap();
+
+    client
+        .upload_translation_memory_file(format!("{}{UPLOAD_PATH}", server.uri()), TMX.to_vec())
+        .content_type("text/xml")
+        .send()
+        .await
+        .unwrap();
+
+    let requests = requests_to(&server, UPLOAD_PATH).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(header_value(&requests[0], "content-type"), Some("text/xml"));
+    assert_eq!(header_value(&requests[0], "user-agent"), Some("custom/1"));
+    assert_eq!(header_value(&requests[0], "authorization"), None);
+}
+
+#[tokio::test]
+async fn storage_error_answers_are_plain_api_errors() {
+    for (status, should_retry, attempts) in [
+        (403, false, 1),
+        (404, false, 1),
+        (429, true, 3),
+        (503, true, 3),
+    ] {
+        let server = MockServer::start().await;
+        mount_storage(
+            &server,
+            "PUT",
+            UPLOAD_PATH,
+            ResponseTemplate::new(status).set_body_string("<Error><Code>X</Code></Error>"),
+        )
+        .await;
+        let client = DeepLClient::builder("k")
+            .server_url(server.uri())
+            .max_retries(2)
+            .sleeper(Arc::new(RecordingSleeper::default()))
+            .build()
+            .unwrap();
+
+        let err = client
+            .upload_translation_memory_file(format!("{}{UPLOAD_PATH}", server.uri()), TMX)
+            .send()
+            .await
+            .unwrap_err();
+
+        match &err {
+            Error::Api {
+                status: Some(s),
+                message,
+                should_retry: retry,
+            } => {
+                assert_eq!(*s, status);
+                assert_eq!(*retry, should_retry, "{status}");
+                assert!(message.contains("<Code>X</Code>"), "{message}");
+            }
+            other => panic!("{status}: expected Error::Api, got {other:?}"),
+        }
+        assert_eq!(err.status(), Some(status));
+        assert_eq!(
+            requests_to(&server, UPLOAD_PATH).await.len(),
+            attempts,
+            "{status}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn wait_polls_every_5_s_until_completed() {
+    let server = MockServer::start().await;
+    mount_job(
+        &server,
+        vec![
+            job_status("import", "awaiting_input"),
+            job_status("import", "processing"),
+            job_status("import", "paused"),
+            completed_import(),
+        ],
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+
+    let job = client_with(&server, &rec)
+        .wait_until_translation_memory_job_done(JOB_ID)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(job.done());
+    assert_eq!(job.status(), Some(&TranslationMemoryJobStatus::Completed));
+    assert_eq!(
+        job.result().unwrap().translation_memory_id.as_deref(),
+        Some(ID)
+    );
+    assert_eq!(rec.delays(), vec![Duration::from_secs(5); 3]);
+}
+
+#[tokio::test]
+async fn wait_returns_the_job_error_message_on_failure() {
+    let server = MockServer::start().await;
+    mount_job(
+        &server,
+        vec![
+            job_status("import", "processing"),
+            ResponseTemplate::new(200).set_body_json(job_json(
+                "import",
+                json!({"status": "failed", "error": {"message": "Invalid TMX"}}),
+            )),
+        ],
+    )
+    .await;
+
+    let err = client_with(&server, &RecordingSleeper::default())
+        .wait_until_translation_memory_job_done(&job(JOB_ID))
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::Api { status: None, message, should_retry: false } if message == "Invalid TMX"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn wait_names_the_status_of_a_job_that_expired_without_a_message() {
+    let server = MockServer::start().await;
+    mount_job(&server, vec![job_status("export", "expired")]).await;
+
+    let err = client_with(&server, &RecordingSleeper::default())
+        .wait_until_translation_memory_job_done(JOB_ID)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::Api { message, .. } if message == "translation memory job expired"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn wait_timeout_cuts_the_last_sleep_and_fails() {
+    let server = MockServer::start().await;
+    mount_job(&server, vec![job_status("export", "processing")]).await;
+    let rec = RecordingSleeper::default();
+
+    let err = client_with(&server, &rec)
+        .wait_until_translation_memory_job_done(JOB_ID)
+        .timeout(Duration::ZERO)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::Api { status: None, message, .. } if message.contains("timeout")),
+        "{err:?}"
+    );
+    assert!(rec.delays().is_empty());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // The sleep is cut to a timeout shorter than the poll interval.
+    let start = std::time::Instant::now();
+    client(&server)
+        .wait_until_translation_memory_job_done(JOB_ID)
+        .timeout(Duration::from_millis(300))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn download_writes_the_export_without_the_auth_header() {
+    let server = MockServer::start().await;
+    mount_storage(
+        &server,
+        "GET",
+        DOWNLOAD_PATH,
+        ResponseTemplate::new(200).set_body_bytes(TMX),
+    )
+    .await;
+    let completed: TranslationMemoryJob =
+        serde_json::from_value(completed_export_json(&server)).unwrap();
+    let output = temp_path("export.tmx");
+
+    client(&server)
+        .download_translation_memory_export(&completed, &output)
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(&output).unwrap(), TMX);
+    let requests = requests_to(&server, DOWNLOAD_PATH).await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url.query(), Some("sig=x"));
+    assert_eq!(header_value(&requests[0], "authorization"), None);
+}
+
+#[tokio::test]
+async fn download_fails_before_any_request_without_url_or_with_an_existing_output() {
+    let server = MockServer::start().await;
+    let processing = job(JOB_ID);
+    let output = temp_path("export.tmx");
+
+    let err = client(&server)
+        .download_translation_memory_export(&processing, &output)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::Api { status: None, message, .. } if message.contains("no download URL")),
+        "{err:?}"
+    );
+    assert!(!output.exists());
+
+    let completed: TranslationMemoryJob =
+        serde_json::from_value(completed_export_json(&server)).unwrap();
+    let existing = input_file("existing.tmx", b"keep");
+    let err = client(&server)
+        .download_translation_memory_export(&completed, &existing)
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, Error::Io(_)), "{err:?}");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn download_error_answer_is_a_plain_api_error_and_removes_the_output() {
+    let server = MockServer::start().await;
+    mount_storage(&server, "GET", DOWNLOAD_PATH, ResponseTemplate::new(404)).await;
+    let completed: TranslationMemoryJob =
+        serde_json::from_value(completed_export_json(&server)).unwrap();
+    let output = temp_path("export.tmx");
+
+    let err = client(&server)
+        .download_translation_memory_export(&completed, &output)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            &err,
+            Error::Api {
+                status: Some(404),
+                should_retry: false,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert!(!output.exists());
+}
+
+/// Mount the import create endpoint for the exact body; uploads go to the same server.
+async fn mount_create_import(server: &MockServer, body: Value) {
+    Mock::given(method("POST"))
+        .and(path("/v3/translation_memories/import"))
+        .and(header("Authorization", "DeepL-Auth-Key k"))
+        .and(body_json(body))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "job_id": JOB_ID,
+            "upload_url": format!("{}{UPLOAD_PATH}", server.uri()),
+            "expires_at": "2026-08-06T16:04:25.223Z"
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn import_from_filepath_creates_uploads_and_waits() {
+    let server = MockServer::start().await;
+    mount_create_import(
+        &server,
+        json!({"source_file": {"file_name": "legal.tmx", "content_length": TMX.len()}}),
+    )
+    .await;
+    mount_storage(&server, "PUT", UPLOAD_PATH, ResponseTemplate::new(200)).await;
+    mount_job(
+        &server,
+        vec![job_status("import", "awaiting_input"), completed_import()],
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("legal.tmx", TMX);
+
+    let job = client_with(&server, &rec)
+        .import_translation_memory_from_filepath(&input)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(job.done());
+    assert_eq!(
+        job.result().unwrap().translation_memory_id.as_deref(),
+        Some(ID)
+    );
+    let uploads = requests_to(&server, UPLOAD_PATH).await;
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].body, TMX);
+    assert_eq!(
+        header_value(&uploads[0], "content-type"),
+        Some("application/xml")
+    );
+    assert_eq!(rec.delays(), vec![Duration::from_secs(5)]);
+}
+
+#[tokio::test]
+async fn import_from_filepath_sends_the_options() {
+    let server = MockServer::start().await;
+    mount_create_import(
+        &server,
+        json!({
+            "source_file": {"file_name": "legal.tmx", "content_type": "text/xml", "content_length": TMX.len()},
+            "parameters": {"display_name": "Legal"},
+            "extra": true
+        }),
+    )
+    .await;
+    mount_storage(&server, "PUT", UPLOAD_PATH, ResponseTemplate::new(200)).await;
+    mount_job(&server, vec![job_status("import", "processing")]).await;
+    let input = input_file("legal.tmx", TMX);
+
+    let err = client_with(&server, &RecordingSleeper::default())
+        .import_translation_memory_from_filepath(&input)
+        .content_type("text/xml")
+        .display_name("Legal")
+        .extra_body_parameters([("extra", json!(true))])
+        .timeout(Duration::ZERO)
+        .send()
+        .await
+        .unwrap_err();
+
+    // The timeout ends the wait after one status request.
+    let Error::TranslationMemoryJob {
+        job_id,
+        job,
+        source,
+    } = &err
+    else {
+        panic!("expected Error::TranslationMemoryJob, got {err:?}")
+    };
+    assert_eq!(job_id.as_deref(), Some(JOB_ID));
+    assert_eq!(
+        job.as_ref().and_then(|j| j.status().cloned()),
+        Some(TranslationMemoryJobStatus::Processing)
+    );
+    assert!(
+        matches!(**source, Error::Api { status: None, .. }),
+        "{source:?}"
+    );
+    let uploads = requests_to(&server, UPLOAD_PATH).await;
+    assert_eq!(header_value(&uploads[0], "content-type"), Some("text/xml"));
+}
+
+#[tokio::test]
+async fn import_from_filepath_input_errors() {
+    let server = MockServer::start().await;
+    let c = client(&server);
+
+    let missing = temp_path("missing.tmx");
+    let err = c
+        .import_translation_memory_from_filepath(&missing)
+        .send()
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, Error::Argument(_)), "{err:?}");
+
+    let empty = input_file("empty.tmx", b"");
+    let err = c
+        .import_translation_memory_from_filepath(&empty)
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+            if matches!(**source, Error::Argument(_))),
+        "{err:?}"
+    );
+
+    let directory = temp_path("dir.tmx");
+    std::fs::create_dir(&directory).unwrap();
+    let err = c
+        .import_translation_memory_from_filepath(&directory)
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+            if matches!(**source, Error::Io(_))),
+        "{err:?}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn import_from_filepath_wraps_an_upload_failure_with_the_job_id() {
+    let server = MockServer::start().await;
+    mount_create_import(
+        &server,
+        json!({"source_file": {"file_name": "legal.tmx", "content_length": TMX.len()}}),
+    )
+    .await;
+    mount_storage(&server, "PUT", UPLOAD_PATH, ResponseTemplate::new(503)).await;
+    let input = input_file("legal.tmx", TMX);
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .max_retries(0)
+        .build()
+        .unwrap();
+
+    let err = client
+        .import_translation_memory_from_filepath(&input)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::TranslationMemoryJob { job_id: Some(id), job: None, .. } if id == JOB_ID),
+        "{err:?}"
+    );
+    assert_eq!(err.status(), Some(503));
+    assert!(err.should_retry());
+}
+
+#[tokio::test]
+async fn export_to_filepath_creates_waits_and_downloads() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v3/translation_memories/{ID}/export")))
+        .and(header("Authorization", "DeepL-Auth-Key k"))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({
+            "job_id": JOB_ID, "parameters": {"translation_memory_id": ID}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    mount_job(
+        &server,
+        vec![
+            job_status("export", "processing"),
+            completed_export(&server),
+        ],
+    )
+    .await;
+    mount_storage(
+        &server,
+        "GET",
+        DOWNLOAD_PATH,
+        ResponseTemplate::new(200).set_body_bytes(TMX),
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+    let output = temp_path("export.tmx");
+
+    let job = client_with(&server, &rec)
+        .export_translation_memory_to_filepath(&memory(ID), &output)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(job.done());
+    assert_eq!(std::fs::read(&output).unwrap(), TMX);
+    assert_eq!(rec.delays(), vec![Duration::from_secs(5)]);
+    let downloads = requests_to(&server, DOWNLOAD_PATH).await;
+    assert_eq!(header_value(&downloads[0], "authorization"), None);
+}
+
+#[tokio::test]
+async fn export_to_filepath_checks_the_output_before_any_request() {
+    let server = MockServer::start().await;
+    let existing = input_file("existing.tmx", b"keep");
+
+    let err = client(&server)
+        .export_translation_memory_to_filepath(ID, &existing)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+            if matches!(**source, Error::Io(_))),
+        "{err:?}"
+    );
+    assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
+
+    let output = temp_path("export.tmx");
+    let err = client(&server)
+        .export_translation_memory_to_filepath("", &output)
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, source, .. }
+            if matches!(**source, Error::Argument(_))),
+        "{err:?}"
+    );
+    assert!(!output.exists());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn export_to_filepath_wraps_a_failed_job_and_removes_the_output() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v3/translation_memories/{ID}/export")))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({"job_id": JOB_ID})))
+        .mount(&server)
+        .await;
+    mount_job(
+        &server,
+        vec![ResponseTemplate::new(200).set_body_json(job_json(
+            "export",
+            json!({"status": "failed", "error": {"message": "Export failed"}}),
+        ))],
+    )
+    .await;
+    let output = temp_path("export.tmx");
+
+    let err = client_with(&server, &RecordingSleeper::default())
+        .export_translation_memory_to_filepath(ID, &output)
+        .send()
+        .await
+        .unwrap_err();
+
+    let Error::TranslationMemoryJob {
+        job_id,
+        job,
+        source,
+    } = &err
+    else {
+        panic!("expected Error::TranslationMemoryJob, got {err:?}")
+    };
+    assert_eq!(job_id.as_deref(), Some(JOB_ID));
+    assert!(!job.as_ref().unwrap().ok());
+    assert!(
+        matches!(&**source, Error::Api { message, .. } if message == "Export failed"),
+        "{source:?}"
+    );
+    assert!(!output.exists());
 }

@@ -177,6 +177,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Translation memory files: `upload_translation_memory_file` (to the
+  pre-signed upload URL, as a `TranslationMemoryImport` or the URL, via the
+  new `TranslationMemoryImportRef`), `download_translation_memory_export`,
+  `wait_until_translation_memory_job_done` (every 5 s, with `timeout(..)`),
+  and the file helpers `import_translation_memory_from_filepath` and
+  `export_translation_memory_to_filepath`. The upload and download send no
+  `Authorization` header and none of the client's headers, only the
+  `User-Agent`; an error answer from them is `Error::Api` with its status.
+  Failures of the file helpers are the new `Error::TranslationMemoryJob`,
+  which keeps the job ID and the last job status.
+
 - Translation memories: `get_translation_memory`,
   `delete_translation_memory`, `list_translation_memory_segments` (cursor
   pages, text filter), `create_translation_memory_import`,
