@@ -1210,3 +1210,23 @@ async fn document_ids_are_percent_encoded_in_paths() {
         ]
     );
 }
+
+#[tokio::test]
+async fn upload_sends_an_unknown_formality_string_as_given() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_upload(&input, "DE")
+        .formality("very_formal")
+        .send()
+        .await
+        .unwrap();
+
+    let (fields, _) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(
+        fields,
+        pairs(&[("target_lang", "DE"), ("formality", "very_formal")])
+    );
+}
