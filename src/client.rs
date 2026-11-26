@@ -3,13 +3,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use tokio::io::AsyncWriteExt;
 
 use crate::auth::AuthKey;
-use crate::error::{map_status, Error};
-use crate::retry::{execute_with_retry, RetryPolicy, Sleeper, TokioSleeper};
+use crate::error::Error;
+use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
     CustomInstruction, DocStatus, DocumentHandle, DocumentStatus, Formality, Glossary,
     GlossaryDictionary, GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair,
@@ -28,43 +31,42 @@ const POLL_MAX_MS: u64 = 30_000;
 const FREE_API_URL: &str = "https://api-free.deepl.com";
 const PRO_API_URL: &str = "https://api.deepl.com";
 
+/// Default per-attempt timeout.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default number of retries after the first attempt.
+const DEFAULT_MAX_RETRIES: u32 = 5;
+
 /// Async DeepL API client. Cheap to clone (shares the underlying connection
 /// pool).
 #[derive(Clone)]
-pub struct DeepL {
+pub struct DeepLClient {
     http: reqwest::Client,
     base_url: String,
-    auth_key: AuthKey,
     sleeper: Arc<dyn Sleeper>,
-    policy: RetryPolicy,
+    retry: RetrySettings,
 }
 
-impl fmt::Debug for DeepL {
+impl fmt::Debug for DeepLClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DeepL")
+        f.debug_struct("DeepLClient")
             .field("base_url", &self.base_url)
-            .field("auth_key", &self.auth_key)
             .finish_non_exhaustive()
     }
 }
 
-impl DeepL {
-    /// Construct a client, auto-detecting the free vs pro endpoint from the
-    /// auth key (a `:fx` suffix denotes a free-tier key).
+impl DeepLClient {
+    /// Construct a client with default options. A key ending in `:fx` (a DeepL
+    /// API Free key) selects `https://api-free.deepl.com`, any other key
+    /// `https://api.deepl.com`.
     ///
-    /// Panics only if the underlying HTTP client cannot be constructed (e.g. the
-    /// TLS backend fails to initialize) — mirroring [`reqwest::Client::new`]. For
-    /// configurable, fallible construction use [`DeepL::builder`].
-    pub fn new(auth_key: impl Into<String>) -> Self {
-        Self::builder(auth_key)
-            .build()
-            .expect("default DeepL client construction cannot fail")
+    /// Returns [`Error::Argument`] if the key is empty after trimming.
+    pub fn new(auth_key: impl Into<String>) -> Result<Self, Error> {
+        Self::builder(auth_key).build()
     }
 
-    /// Start a [`DeepLBuilder`] for finer control (base URL override, custom
-    /// [`Sleeper`]).
-    pub fn builder(auth_key: impl Into<String>) -> DeepLBuilder {
-        DeepLBuilder::new(auth_key)
+    /// Start a [`DeepLClientBuilder`] to set client options.
+    pub fn builder(auth_key: impl Into<String>) -> DeepLClientBuilder {
+        DeepLClientBuilder::new(auth_key)
     }
 
     /// Begin a translation request. `texts` and `target_lang` are required;
@@ -72,7 +74,7 @@ impl DeepL {
     /// with [`TranslateText::send`].
     ///
     /// ```no_run
-    /// # async fn run(client: deepl::DeepL) -> Result<(), deepl::Error> {
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
     /// let out = client.translate_text(["Hello"], "DE").send().await?;
     /// # let _ = out; Ok(())
     /// # }
@@ -111,6 +113,7 @@ impl DeepL {
                 custom_instructions: Vec::new(),
                 show_billed_characters: None,
             },
+            extra: Map::new(),
         }
     }
 
@@ -152,7 +155,7 @@ impl DeepL {
             name: name.into(),
             dictionaries,
         };
-        self.send_json(reqwest::Method::POST, "/v3/glossaries", &body)
+        self.send_json(Method::POST, "/v3/glossaries", &body, RetryClass::Create)
             .await
     }
 
@@ -171,8 +174,7 @@ impl DeepL {
     /// Delete a glossary by ID.
     pub async fn delete_glossary(&self, glossary_id: impl AsRef<str>) -> Result<(), Error> {
         let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
-        self.send_no_content(reqwest::Method::DELETE, &path, &[])
-            .await
+        self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
     /// Rename a glossary (a `PATCH` of just its `name`).
@@ -183,7 +185,8 @@ impl DeepL {
     ) -> Result<Glossary, Error> {
         let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
         let body = NameBody { name: name.into() };
-        self.send_json(reqwest::Method::PATCH, &path, &body).await
+        self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
+            .await
     }
 
     /// Fetch the entries of one glossary dictionary, identified by its language
@@ -206,8 +209,9 @@ impl DeepL {
             )
             .await?;
         wrapper.dictionaries.into_iter().next().ok_or(Error::Api {
-            status: 200,
-            body: "glossary entries response contained no dictionary".to_string(),
+            status: Some(200),
+            message: "glossary entries response contained no dictionary".to_string(),
+            should_retry: false,
         })
     }
 
@@ -219,7 +223,7 @@ impl DeepL {
         dictionary: GlossaryDictionary,
     ) -> Result<GlossaryDictionaryInfo, Error> {
         let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
-        self.send_json(reqwest::Method::PUT, &path, &dictionary)
+        self.send_json(Method::PUT, &path, &dictionary, RetryClass::Full)
             .await
     }
 
@@ -232,7 +236,7 @@ impl DeepL {
     ) -> Result<(), Error> {
         let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
         self.send_no_content(
-            reqwest::Method::DELETE,
+            Method::DELETE,
             &path,
             &[
                 ("source_lang", source_lang.as_ref()),
@@ -264,6 +268,7 @@ impl DeepL {
                 writing_style: None,
                 tone: None,
             },
+            extra: Map::new(),
         }
     }
 
@@ -285,6 +290,7 @@ impl DeepL {
                 configured_rules: None,
                 custom_instructions: Vec::new(),
             },
+            extra: Map::new(),
         }
     }
 
@@ -314,14 +320,14 @@ impl DeepL {
     ) -> Result<StyleRule, Error> {
         let path = format!("/v3/style_rules/{}", style_id.as_ref());
         let body = NameBody { name: name.into() };
-        self.send_json(reqwest::Method::PATCH, &path, &body).await
+        self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
+            .await
     }
 
     /// Delete a style rule list by ID.
     pub async fn delete_style_rule(&self, style_id: impl AsRef<str>) -> Result<(), Error> {
         let path = format!("/v3/style_rules/{}", style_id.as_ref());
-        self.send_no_content(reqwest::Method::DELETE, &path, &[])
-            .await
+        self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
     /// Replace all configured rules of a style rule list, returning the updated
@@ -333,7 +339,8 @@ impl DeepL {
     ) -> Result<StyleRule, Error> {
         let path = format!("/v3/style_rules/{}/configured_rules", style_id.as_ref());
         let body = ConfiguredRulesRequest { configured_rules };
-        self.send_json(reqwest::Method::PUT, &path, &body).await
+        self.send_json(Method::PUT, &path, &body, RetryClass::Full)
+            .await
     }
 
     /// Add a custom instruction to a style rule list, returning the updated list.
@@ -343,7 +350,7 @@ impl DeepL {
         instruction: NewCustomInstruction,
     ) -> Result<StyleRule, Error> {
         let path = format!("/v3/style_rules/{}/custom_instructions", style_id.as_ref());
-        self.send_json(reqwest::Method::POST, &path, &instruction)
+        self.send_json(Method::POST, &path, &instruction, RetryClass::Create)
             .await
     }
 
@@ -373,7 +380,7 @@ impl DeepL {
             style_id.as_ref(),
             instruction_id.as_ref()
         );
-        self.send_json(reqwest::Method::PUT, &path, &instruction)
+        self.send_json(Method::PUT, &path, &instruction, RetryClass::Full)
             .await
     }
 
@@ -388,8 +395,7 @@ impl DeepL {
             style_id.as_ref(),
             instruction_id.as_ref()
         );
-        self.send_no_content(reqwest::Method::DELETE, &path, &[])
-            .await
+        self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
     /// List the translation memories on the account.
@@ -401,56 +407,43 @@ impl DeepL {
     /// Upload a document for translation, returning the [`DocumentHandle`] used
     /// to poll and download.
     ///
-    /// This is **not** retried: DeepL bills on acceptance, so a retried upload
-    /// could double-bill.
+    /// Retried only on HTTP 429 and on failures before the upload was sent, as
+    /// the API bills an accepted upload.
     pub async fn upload_document(&self, upload: DocumentUpload) -> Result<DocumentHandle, Error> {
-        let url = format!("{}/v2/document", self.base_url);
-
-        let mut form = reqwest::multipart::Form::new().text("target_lang", upload.target_lang);
-        if let Some(source) = upload.source_lang {
-            form = form.text("source_lang", source);
-        }
-        if let Some(formality) = upload.formality {
-            form = form.text("formality", formality_param(formality));
-        }
-        form = form.part(
-            "file",
-            reqwest::multipart::Part::bytes(upload.content).file_name(upload.filename),
-        );
-
-        let resp = self
-            .http
-            .post(&url)
-            .header("Authorization", self.auth_key.header_value())
-            .multipart(form)
-            .send()
-            .await
-            .map_err(Error::network)?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(map_status(status.as_u16(), body));
-        }
-        resp.json().await.map_err(Error::network)
+        let url = self.url("/v2/document");
+        let body = retry::send(
+            self.sleeper.as_ref(),
+            &self.retry,
+            RetryClass::Create,
+            || {
+                let mut form =
+                    reqwest::multipart::Form::new().text("target_lang", upload.target_lang.clone());
+                if let Some(source) = &upload.source_lang {
+                    form = form.text("source_lang", source.clone());
+                }
+                if let Some(formality) = upload.formality {
+                    form = form.text("formality", formality_param(formality));
+                }
+                form = form.part(
+                    "file",
+                    reqwest::multipart::Part::bytes(upload.content.clone())
+                        .file_name(upload.filename.clone()),
+                );
+                self.http.post(url.as_str()).multipart(form)
+            },
+        )
+        .await?;
+        parse(body)
     }
 
     /// Fetch the current status of a document translation.
     pub async fn document_status(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
-        let url = format!("{}/v2/document/{}", self.base_url, handle.document_id);
-        let auth = self.auth_key.header_value();
+        let path = format!("/v2/document/{}", handle.document_id);
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
         };
-        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
-            self.http
-                .post(url.as_str())
-                .header("Authorization", auth.as_str())
-                .json(&body)
-                .send()
-        })
-        .await?;
-        resp.json().await.map_err(Error::network)
+        self.send_json(Method::POST, &path, &body, RetryClass::Full)
+            .await
     }
 
     /// Stream a finished translation to `output`, one chunk at a time so even
@@ -460,30 +453,21 @@ impl DeepL {
         handle: &DocumentHandle,
         output: impl AsRef<Path>,
     ) -> Result<(), Error> {
-        let url = format!(
-            "{}/v2/document/{}/result",
-            self.base_url, handle.document_id
-        );
+        let url = self.url(&format!("/v2/document/{}/result", handle.document_id));
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
         };
-        let mut resp = self
-            .http
-            .post(&url)
-            .header("Authorization", self.auth_key.header_value())
-            .json(&body)
-            .send()
-            .await
-            .map_err(Error::network)?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.unwrap_or_default();
-            return Err(map_status(status.as_u16(), text));
-        }
+        let mut resp =
+            retry::send_streaming(self.sleeper.as_ref(), &self.retry, RetryClass::Full, || {
+                self.http.post(url.as_str()).json(&body)
+            })
+            .await?;
 
         let mut file = tokio::fs::File::create(output).await?;
-        while let Some(chunk) = resp.chunk().await.map_err(Error::network)? {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Connection {
+            message: e.without_url().to_string(),
+            should_retry: true,
+        })? {
             file.write_all(&chunk).await?;
         }
         file.flush().await?;
@@ -491,7 +475,7 @@ impl DeepL {
     }
 
     /// Read a file, upload it, poll to completion, and stream the result to
-    /// `output`. On failure the returned [`Error::Document`] carries the handle,
+    /// `output`. If the translation fails, the returned [`Error::DocumentTranslation`] carries the handle,
     /// so a caller can re-poll/re-download without re-uploading (re-billing).
     pub async fn translate_document_from_path(
         &self,
@@ -534,12 +518,10 @@ impl DeepL {
             match status.status {
                 DocStatus::Done => return Ok(status),
                 DocStatus::Error => {
-                    return Err(Error::Document {
-                        handle: handle.clone(),
-                        message: status
-                            .error_message
-                            .unwrap_or_else(|| "document translation failed".to_string()),
-                    })
+                    let message = status
+                        .error_message
+                        .unwrap_or_else(|| "document translation failed".to_string());
+                    return Err(document_error(handle, message));
                 }
                 _ => {
                     let wait_ms = status
@@ -547,11 +529,10 @@ impl DeepL {
                         .map_or(POLL_MIN_MS, |s| s.saturating_mul(1000))
                         .clamp(POLL_MIN_MS, POLL_MAX_MS);
                     if waited_ms + wait_ms > POLL_TIMEOUT_MS {
-                        return Err(Error::Document {
-                            handle: handle.clone(),
-                            message: "document translation did not finish within 300 seconds"
-                                .to_string(),
-                        });
+                        return Err(document_error(
+                            handle,
+                            "document translation did not finish within 300 seconds".to_string(),
+                        ));
                     }
                     self.sleeper.sleep(Duration::from_millis(wait_ms)).await;
                     waited_ms += wait_ms;
@@ -560,67 +541,104 @@ impl DeepL {
         }
     }
 
-    /// Issue an authenticated `GET` through the retry core and deserialize the
-    /// JSON body. Shared by the parameterless read endpoints.
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base_url, path)
+    }
+
+    /// Send a request through the retry loop and return the response body.
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<&Value>,
+        class: RetryClass,
+    ) -> Result<Body, Error> {
+        let url = self.url(path);
+        retry::send(self.sleeper.as_ref(), &self.retry, class, || {
+            let mut req = self.http.request(method.clone(), url.as_str());
+            if !query.is_empty() {
+                req = req.query(query);
+            }
+            if let Some(body) = body {
+                req = req.json(body);
+            }
+            req
+        })
+        .await
+    }
+
     async fn get_json<T: DeserializeOwned>(
         &self,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, Error> {
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.auth_key.header_value();
-        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
-            self.http
-                .get(url.as_str())
-                .header("Authorization", auth.as_str())
-                .query(query)
-                .send()
-        })
-        .await?;
-        resp.json().await.map_err(Error::network)
+        parse(
+            self.request(Method::GET, path, query, None, RetryClass::Full)
+                .await?,
+        )
     }
 
-    /// Send an authenticated request with a JSON `body` through the retry core
-    /// and deserialize the JSON response. The glossary mutations routed here are
-    /// idempotent by ID, so retrying on 429/5xx is safe.
     async fn send_json<B: Serialize, T: DeserializeOwned>(
         &self,
-        method: reqwest::Method,
+        method: Method,
         path: &str,
         body: &B,
+        class: RetryClass,
     ) -> Result<T, Error> {
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.auth_key.header_value();
-        let resp = execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
-            self.http
-                .request(method.clone(), url.as_str())
-                .header("Authorization", auth.as_str())
-                .json(body)
-                .send()
-        })
-        .await?;
-        resp.json().await.map_err(Error::network)
+        self.send_with_extra(method, path, body, &Map::new(), class)
+            .await
     }
 
-    /// Send an authenticated request that returns no body (a `204`), discarding
-    /// the response. Routed through the retry core (the callers are idempotent).
+    /// Send a JSON body with `extra` fields merged in last, replacing any field
+    /// of the same name.
+    async fn send_with_extra<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+        extra: &Map<String, Value>,
+        class: RetryClass,
+    ) -> Result<T, Error> {
+        let mut value = serde_json::to_value(body).map_err(|e| Error::Argument(e.to_string()))?;
+        if let Value::Object(fields) = &mut value {
+            fields.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        parse(self.request(method, path, &[], Some(&value), class).await?)
+    }
+
     async fn send_no_content(
         &self,
-        method: reqwest::Method,
+        method: Method,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<(), Error> {
-        let url = format!("{}{}", self.base_url, path);
-        let auth = self.auth_key.header_value();
-        execute_with_retry(self.sleeper.as_ref(), &self.policy, || {
-            self.http
-                .request(method.clone(), url.as_str())
-                .header("Authorization", auth.as_str())
-                .query(query)
-                .send()
-        })
-        .await?;
+        self.request(method, path, query, None, RetryClass::Full)
+            .await?;
         Ok(())
+    }
+}
+
+fn parse<T: DeserializeOwned>(body: Body) -> Result<T, Error> {
+    serde_json::from_slice(&body.bytes).map_err(|e| Error::parse(body.status, e))
+}
+
+/// Extra body fields, sent as given and merged after the SDK's own.
+fn extend_extra<K: Into<String>>(
+    extra: &mut Map<String, Value>,
+    params: impl IntoIterator<Item = (K, Value)>,
+) {
+    extra.extend(params.into_iter().map(|(k, v)| (k.into(), v)));
+}
+
+fn document_error(handle: &DocumentHandle, message: String) -> Error {
+    Error::DocumentTranslation {
+        handle: Some(handle.clone()),
+        source: Box::new(Error::Api {
+            status: None,
+            message,
+            should_retry: false,
+        }),
     }
 }
 
@@ -631,8 +649,9 @@ impl DeepL {
 /// SemVer-compatible.
 #[must_use = "a translation is only performed when you call .send().await"]
 pub struct TranslateText<'a> {
-    client: &'a DeepL,
+    client: &'a DeepLClient,
     req: TranslateRequest,
+    extra: Map<String, Value>,
 }
 
 impl TranslateText<'_> {
@@ -779,24 +798,28 @@ impl TranslateText<'_> {
         self
     }
 
+    /// Extra body fields, added last; a field the SDK also sets is replaced.
+    /// Values are sent as given, `null` included.
+    pub fn extra_body_parameters<K: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = (K, Value)>,
+    ) -> Self {
+        extend_extra(&mut self.extra, params);
+        self
+    }
+
     /// Perform the translation.
     pub async fn send(self) -> Result<Vec<TextResult>, Error> {
-        let client = self.client;
-        let url = format!("{}/v2/translate", client.base_url);
-        let auth = client.auth_key.header_value();
-        let req = &self.req;
-
-        let resp = execute_with_retry(client.sleeper.as_ref(), &client.policy, || {
-            client
-                .http
-                .post(url.as_str())
-                .header("Authorization", auth.as_str())
-                .json(req)
-                .send()
-        })
-        .await?;
-
-        let body: TranslateResponse = resp.json().await.map_err(Error::network)?;
+        let body: TranslateResponse = self
+            .client
+            .send_with_extra(
+                Method::POST,
+                "/v2/translate",
+                &self.req,
+                &self.extra,
+                RetryClass::Full,
+            )
+            .await?;
         Ok(body.translations)
     }
 }
@@ -805,8 +828,9 @@ impl TranslateText<'_> {
 /// call [`send`](RephraseText::send).
 #[must_use = "a rephrase is only performed when you call .send().await"]
 pub struct RephraseText<'a> {
-    client: &'a DeepL,
+    client: &'a DeepLClient,
     req: RephraseRequest,
+    extra: Map<String, Value>,
 }
 
 impl RephraseText<'_> {
@@ -833,24 +857,28 @@ impl RephraseText<'_> {
         self
     }
 
+    /// Extra body fields, added last; a field the SDK also sets is replaced.
+    /// Values are sent as given, `null` included.
+    pub fn extra_body_parameters<K: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = (K, Value)>,
+    ) -> Self {
+        extend_extra(&mut self.extra, params);
+        self
+    }
+
     /// Perform the rephrase.
     pub async fn send(self) -> Result<Vec<WriteResult>, Error> {
-        let client = self.client;
-        let url = format!("{}/v2/write/rephrase", client.base_url);
-        let auth = client.auth_key.header_value();
-        let req = &self.req;
-
-        let resp = execute_with_retry(client.sleeper.as_ref(), &client.policy, || {
-            client
-                .http
-                .post(url.as_str())
-                .header("Authorization", auth.as_str())
-                .json(req)
-                .send()
-        })
-        .await?;
-
-        let body: RephraseResponse = resp.json().await.map_err(Error::network)?;
+        let body: RephraseResponse = self
+            .client
+            .send_with_extra(
+                Method::POST,
+                "/v2/write/rephrase",
+                &self.req,
+                &self.extra,
+                RetryClass::Full,
+            )
+            .await?;
         Ok(body.improvements)
     }
 }
@@ -882,8 +910,9 @@ pub struct NewCustomInstruction {
 /// then call [`send`](CreateStyleRule::send).
 #[must_use = "a style rule list is only created when you call .send().await"]
 pub struct CreateStyleRule<'a> {
-    client: &'a DeepL,
+    client: &'a DeepLClient,
     req: CreateStyleRuleRequest,
+    extra: Map<String, Value>,
 }
 
 impl CreateStyleRule<'_> {
@@ -902,10 +931,26 @@ impl CreateStyleRule<'_> {
         self
     }
 
+    /// Extra body fields, added last; a field the SDK also sets is replaced.
+    /// Values are sent as given, `null` included.
+    pub fn extra_body_parameters<K: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = (K, Value)>,
+    ) -> Self {
+        extend_extra(&mut self.extra, params);
+        self
+    }
+
     /// Create the style rule list.
     pub async fn send(self) -> Result<StyleRule, Error> {
         self.client
-            .send_json(reqwest::Method::POST, "/v3/style_rules", &self.req)
+            .send_with_extra(
+                Method::POST,
+                "/v3/style_rules",
+                &self.req,
+                &self.extra,
+                RetryClass::Create,
+            )
             .await
     }
 }
@@ -984,7 +1029,7 @@ struct NameBody {
     name: String,
 }
 
-/// A document to translate, for [`DeepL::upload_document`].
+/// A document to translate, for [`DeepLClient::upload_document`].
 pub struct DocumentUpload {
     /// The filename sent in the multipart `file` part (DeepL infers the format
     /// from its extension).
@@ -1017,134 +1062,225 @@ struct DocumentKeyBody<'a> {
     document_key: &'a str,
 }
 
-/// The bare library token of the `User-Agent` (`deepl-rust/<version>`).
+/// The library token of the `User-Agent` (`deepl-rust/<version>`).
 const USER_AGENT_BASE: &str = concat!("deepl-rust/", env!("CARGO_PKG_VERSION"));
 
-/// The platform-info suffix appended to the default `User-Agent` (e.g.
-/// `(macos; aarch64)`), unless disabled via
-/// [`DeepLBuilder::send_platform_info`].
-fn platform_info() -> String {
-    format!("({}; {})", std::env::consts::OS, std::env::consts::ARCH)
+/// Headers a caller cannot replace: they describe the request the SDK sends.
+const SDK_OWNED_HEADERS: [&str; 4] = [
+    "content-type",
+    "content-length",
+    "transfer-encoding",
+    "host",
+];
+
+fn user_agent(send_platform_info: bool, app_info: Option<&(String, String)>) -> String {
+    let mut ua = USER_AGENT_BASE.to_string();
+    if send_platform_info {
+        ua.push_str(&format!(
+            " ({} {}) rustc/{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            env!("DEEPL_RUSTC_VERSION")
+        ));
+    }
+    if let Some((name, version)) = app_info {
+        ua.push_str(&format!(" {name}/{version}"));
+    }
+    ua
 }
 
-/// Builder for [`DeepL`].
+/// Whether `url` is an absolute `http` or `https` URL with a host.
+fn is_http_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty())
+    })
+}
+
+/// Builder for [`DeepLClient`]: the client options.
 ///
-/// The HTTP client pools connections by default (and is shared across clones of
-/// the resulting [`DeepL`]).
-pub struct DeepLBuilder {
+/// ```no_run
+/// # fn run() -> Result<(), deepl::Error> {
+/// use std::time::Duration;
+///
+/// let client = deepl::DeepLClient::builder("your-key:fx")
+///     .headers([("X-Trace", "1")])
+///     .max_retries(3)
+///     .timeout(Duration::from_secs(30))
+///     .app_info("my-app", "1.2.3")
+///     .build()?;
+/// # let _ = client; Ok(())
+/// # }
+/// ```
+pub struct DeepLClientBuilder {
     auth_key: String,
-    base_url: Option<String>,
-    sleeper: Option<Arc<dyn Sleeper>>,
-    timeout: Option<Duration>,
+    server_url: Option<String>,
+    headers: Vec<(String, String)>,
+    max_retries: u32,
+    timeout: Duration,
     proxy: Option<String>,
-    accept_invalid_certs: bool,
-    user_agent: Option<String>,
     send_platform_info: bool,
+    app_info: Option<(String, String)>,
+    sleeper: Option<Arc<dyn Sleeper>>,
+    accept_invalid_certs: bool,
 }
 
-impl DeepLBuilder {
+impl DeepLClientBuilder {
     fn new(auth_key: impl Into<String>) -> Self {
         Self {
             auth_key: auth_key.into(),
-            base_url: None,
-            sleeper: None,
-            timeout: None,
+            server_url: None,
+            headers: Vec::new(),
+            max_retries: DEFAULT_MAX_RETRIES,
+            timeout: DEFAULT_TIMEOUT,
             proxy: None,
-            accept_invalid_certs: false,
-            user_agent: None,
             send_platform_info: true,
+            app_info: None,
+            sleeper: None,
+            accept_invalid_certs: false,
         }
     }
 
-    /// Override the API base URL — used to point tests at a mock server.
+    /// The API base URL, an absolute `http` or `https` URL; a path prefix in it
+    /// is kept. Default: `https://api-free.deepl.com` for a key ending in
+    /// `:fx`, else `https://api.deepl.com`.
     pub fn server_url(mut self, url: impl Into<String>) -> Self {
-        self.base_url = Some(url.into());
+        self.server_url = Some(url.into());
         self
     }
 
-    /// Inject a custom [`Sleeper`] for retry backoff (default: [`TokioSleeper`]).
-    /// Tests use this to assert backoff deterministically.
-    pub fn sleeper(mut self, sleeper: Arc<dyn Sleeper>) -> Self {
-        self.sleeper = Some(sleeper);
+    /// Extra HTTP headers sent with every request. A header with the name of
+    /// one the client sets replaces it (case-insensitive), `Authorization` and
+    /// `User-Agent` included; `Content-Type`, `Content-Length`,
+    /// `Transfer-Encoding` and `Host` keep the client's value.
+    pub fn headers<K: Into<String>, V: Into<String>>(
+        mut self,
+        headers: impl IntoIterator<Item = (K, V)>,
+    ) -> Self {
+        self.headers
+            .extend(headers.into_iter().map(|(k, v)| (k.into(), v.into())));
         self
     }
 
-    /// Set a total per-request timeout (applies to each attempt).
+    /// Number of retries after the first attempt (default 5, so up to 6
+    /// attempts).
+    pub fn max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = max_retries;
+        self
+    }
+
+    /// Timeout of each attempt (default 10 s). An attempt may run longer if
+    /// the retry backoff for it is longer.
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
+        self.timeout = timeout;
         self
     }
 
-    /// Route requests through an HTTP/HTTPS proxy. The URL is validated when the
-    /// client is built (an invalid URL surfaces as [`Error::Config`]).
+    /// Route requests through an `http` or `https` proxy URL.
     pub fn proxy(mut self, url: impl Into<String>) -> Self {
         self.proxy = Some(url.into());
         self
     }
 
-    /// Disable TLS certificate verification. **Dangerous** — only for testing
-    /// against a server with a self-signed certificate; never in production.
-    pub fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
-        self.accept_invalid_certs = accept;
-        self
-    }
-
-    /// Override the `User-Agent` header entirely (suppresses the default token
-    /// and platform info).
-    pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
-        self.user_agent = Some(user_agent.into());
-        self
-    }
-
-    /// Whether the default `User-Agent` appends platform info (OS and
-    /// architecture, e.g. `deepl-rust/<version> (macos; aarch64)`). Defaults to
-    /// `true`; set `false` to send only `deepl-rust/<version>`. Ignored when a
-    /// full [`user_agent`](Self::user_agent) override is set.
+    /// Whether the `User-Agent` includes the OS, architecture and compiler
+    /// version (default `true`).
     pub fn send_platform_info(mut self, send: bool) -> Self {
         self.send_platform_info = send;
         self
     }
 
-    /// Finalize the client, resolving the base URL if one was not set.
-    ///
-    /// Returns [`Error::Config`] if a configured option (e.g. an invalid proxy
-    /// URL) cannot be applied.
-    pub fn build(self) -> Result<DeepL, Error> {
-        let auth_key = AuthKey::new(self.auth_key);
-        let base_url = self.base_url.unwrap_or_else(|| {
-            if auth_key.is_free() {
-                FREE_API_URL
-            } else {
-                PRO_API_URL
-            }
-            .to_string()
-        });
+    /// Identify your application in the `User-Agent` as `<name>/<version>`.
+    pub fn app_info(mut self, name: impl Into<String>, version: impl Into<String>) -> Self {
+        self.app_info = Some((name.into(), version.into()));
+        self
+    }
 
-        let user_agent = self.user_agent.unwrap_or_else(|| {
-            if self.send_platform_info {
-                format!("{USER_AGENT_BASE} {}", platform_info())
-            } else {
-                USER_AGENT_BASE.to_string()
+    /// Inject a custom [`Sleeper`] for retry and polling waits (default:
+    /// [`TokioSleeper`]). Tests use this to observe waits without waiting.
+    pub fn sleeper(mut self, sleeper: Arc<dyn Sleeper>) -> Self {
+        self.sleeper = Some(sleeper);
+        self
+    }
+
+    /// Disable TLS certificate verification. **Dangerous**: only for testing
+    /// against a server with a self-signed certificate, never in production.
+    pub fn danger_accept_invalid_certs(mut self, accept: bool) -> Self {
+        self.accept_invalid_certs = accept;
+        self
+    }
+
+    /// Build the client.
+    ///
+    /// Returns [`Error::Argument`] for an empty auth key, a `server_url` or
+    /// `proxy` that is not an absolute `http`/`https` URL with a host, or an
+    /// invalid header name or value.
+    pub fn build(self) -> Result<DeepLClient, Error> {
+        let auth_key = AuthKey::new(&self.auth_key)
+            .ok_or_else(|| Error::Argument("auth_key must not be empty".to_string()))?;
+        let base_url = match self.server_url {
+            Some(url) if is_http_url(&url) => url.trim_end_matches('/').to_string(),
+            // The value is left out of the message: it may contain credentials.
+            Some(_) => {
+                return Err(Error::Argument(
+                    "server_url must be an absolute http or https URL with a host".to_string(),
+                ))
             }
-        });
-        let mut http = reqwest::Client::builder().user_agent(user_agent);
-        if let Some(timeout) = self.timeout {
-            http = http.timeout(timeout);
+            None if auth_key.is_free() => FREE_API_URL.to_string(),
+            None => PRO_API_URL.to_string(),
+        };
+
+        let mut headers = HeaderMap::new();
+        let mut auth = HeaderValue::from_str(&auth_key.header_value())
+            .map_err(|_| Error::Argument("auth_key contains invalid characters".to_string()))?;
+        auth.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, auth);
+        let ua = user_agent(self.send_platform_info, self.app_info.as_ref());
+        headers.insert(
+            reqwest::header::USER_AGENT,
+            HeaderValue::from_str(&ua)
+                .map_err(|_| Error::Argument("app_info contains invalid characters".to_string()))?,
+        );
+        for (name, value) in &self.headers {
+            let name = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|_| Error::Argument(format!("invalid header name: {name:?}")))?;
+            if SDK_OWNED_HEADERS.contains(&name.as_str()) {
+                continue;
+            }
+            let value = HeaderValue::from_str(value).map_err(|_| {
+                Error::Argument(format!("invalid value for header {}", name.as_str()))
+            })?;
+            headers.insert(name, value);
         }
+
+        let mut http = reqwest::Client::builder()
+            .default_headers(headers)
+            // The attempt timer in the retry loop bounds connection setup too.
+            .connector_layer(retry::PhaseLayer);
         if let Some(url) = self.proxy {
-            http = http.proxy(reqwest::Proxy::all(url).map_err(Error::config)?);
+            let invalid = || {
+                Error::Argument(
+                    "proxy must be an absolute http or https URL with a host".to_string(),
+                )
+            };
+            if !is_http_url(&url) {
+                return Err(invalid());
+            }
+            http = http.proxy(reqwest::Proxy::all(url).map_err(|_| invalid())?);
         }
         if self.accept_invalid_certs {
             http = http.danger_accept_invalid_certs(true);
         }
-        let http = http.build().map_err(Error::config)?;
+        let http = http
+            .build()
+            .map_err(|e| Error::Argument(e.without_url().to_string()))?;
 
-        Ok(DeepL {
+        Ok(DeepLClient {
             http,
             base_url,
-            auth_key,
             sleeper: self.sleeper.unwrap_or_else(|| Arc::new(TokioSleeper)),
-            policy: RetryPolicy::default(),
+            retry: RetrySettings {
+                max_retries: self.max_retries,
+                timeout: self.timeout,
+            },
         })
     }
 }
@@ -1154,19 +1290,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debug_redacts_the_auth_key() {
-        let client = DeepL::builder("super-secret:fx")
+    fn debug_does_not_show_the_auth_key() {
+        let client = DeepLClient::builder("super-secret:fx")
             .server_url("http://localhost")
             .build()
             .unwrap();
-        let dbg = format!("{client:?}");
-        assert!(dbg.contains("<redacted>"));
-        assert!(!dbg.contains("super-secret"));
+        assert!(!format!("{client:?}").contains("super-secret"));
     }
 
     #[test]
-    fn invalid_proxy_url_is_a_config_error() {
-        let result = DeepL::builder("k:fx").proxy("not a url").build();
-        assert!(matches!(result, Err(Error::Config(_))));
+    fn user_agent_has_platform_info_and_app_info() {
+        let ua = user_agent(true, Some(&("my-app".to_string(), "1.2.3".to_string())));
+        let expected = format!(
+            "deepl-rust/{} ({} {}) rustc/{} my-app/1.2.3",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            env!("DEEPL_RUSTC_VERSION")
+        );
+        assert_eq!(ua, expected);
+        assert_eq!(
+            user_agent(false, None),
+            concat!("deepl-rust/", env!("CARGO_PKG_VERSION"))
+        );
     }
 }

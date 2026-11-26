@@ -8,15 +8,108 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepL, DocStatus, DocumentUpload, Sleeper};
+use deepl::{DeepLClient, DocStatus, DocumentUpload, Sleeper};
 use serde_json::Value;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const INDEX: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/index.json"));
-
+/// Request/response pairs taken from the API reference examples.
 fn fixtures() -> Value {
-    serde_json::from_str(INDEX).expect("fixtures/index.json parses")
+    serde_json::json!({
+        "fixtures": [
+            {
+                "name": "document_result",
+                "kind": "binary",
+                "request": {
+                    "method": "POST",
+                    "path": "/v2/document/doc-1234567890/result",
+                    "body": {
+                        "document_key": "key-abcdef0123456789"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body_text": "Hallo, Welt! Dies ist das übersetzte Dokument."
+                }
+            },
+            {
+                "name": "document_status_error",
+                "kind": "json",
+                "request": {
+                    "method": "POST",
+                    "path": "/v2/document/doc-1234567890",
+                    "body": {
+                        "document_key": "key-abcdef0123456789"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "document_id": "doc-1234567890",
+                        "status": "error",
+                        "error_message": "Unsupported file type"
+                    }
+                }
+            },
+            {
+                "name": "document_status_sequence",
+                "kind": "sequence",
+                "request": {
+                    "method": "POST",
+                    "path": "/v2/document/doc-1234567890",
+                    "body": {
+                        "document_key": "key-abcdef0123456789"
+                    }
+                },
+                "responses": [
+                    {
+                        "status": 200,
+                        "body": {
+                            "document_id": "doc-1234567890",
+                            "status": "queued"
+                        }
+                    },
+                    {
+                        "status": 200,
+                        "body": {
+                            "document_id": "doc-1234567890",
+                            "status": "translating",
+                            "seconds_remaining": 2
+                        }
+                    },
+                    {
+                        "status": 200,
+                        "body": {
+                            "document_id": "doc-1234567890",
+                            "status": "done",
+                            "billed_characters": 11
+                        }
+                    }
+                ]
+            },
+            {
+                "name": "document_upload",
+                "kind": "multipart",
+                "request": {
+                    "method": "POST",
+                    "path": "/v2/document",
+                    "multipart": {
+                        "fields": {
+                            "target_lang": "DE"
+                        },
+                        "file_field": "file"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "document_id": "doc-1234567890",
+                        "document_key": "key-abcdef0123456789"
+                    }
+                }
+            }
+        ]
+    })
 }
 
 fn fixture(idx: &Value, name: &str) -> Value {
@@ -37,8 +130,8 @@ impl Sleeper for NoSleep {
     }
 }
 
-fn client(server: &MockServer) -> DeepL {
-    DeepL::builder("k:fx")
+fn client(server: &MockServer) -> DeepLClient {
+    DeepLClient::builder("k:fx")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
         .build()
@@ -143,12 +236,17 @@ async fn document_error_carries_the_handle() {
         .expect_err("an errored document must surface as an error");
 
     match &err {
-        deepl::Error::Document { handle, message } => {
+        deepl::Error::DocumentTranslation {
+            handle: Some(handle),
+            source,
+        } => {
             assert_eq!(handle.document_id, "doc-1234567890");
             assert_eq!(handle.document_key, "key-abcdef0123456789");
-            assert_eq!(message, "Unsupported file type");
+            assert!(
+                matches!(&**source, deepl::Error::Api { status: None, message, .. } if message == "Unsupported file type")
+            );
         }
-        other => panic!("expected Error::Document, got {other:?}"),
+        other => panic!("expected Error::DocumentTranslation, got {other:?}"),
     }
 
     // The document_key is a bearer credential: Debug must redact it (even though
@@ -202,36 +300,32 @@ async fn download_streams_a_large_body_to_disk() {
 }
 
 #[tokio::test]
-async fn upload_is_not_retried_on_429() {
-    // Billing safety: a document is billed on acceptance, so a retried upload
-    // could double-bill. A 429 on upload must surface immediately, with exactly
-    // one request reaching the server (NOT routed through the retry core).
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document"))
-        .respond_with(ResponseTemplate::new(429))
-        .mount(&server)
-        .await;
+async fn upload_is_retried_on_429_but_not_on_5xx() {
+    // An accepted upload is billed, so it is repeated only when the server
+    // cannot have processed it.
+    for (status, expected) in [(429, 6), (503, 1)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/document"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
 
-    let err = client(&server)
-        .upload_document(DocumentUpload {
-            filename: "a.txt".to_string(),
-            content: b"hello".to_vec(),
-            target_lang: "DE".to_string(),
-            source_lang: None,
-            formality: None,
-        })
-        .await
-        .expect_err("a 429 on upload must surface, not retry");
-    assert!(matches!(err, deepl::Error::TooManyRequests));
+        let err = client(&server)
+            .upload_document(DocumentUpload {
+                filename: "a.txt".to_string(),
+                content: b"hello".to_vec(),
+                target_lang: "DE".to_string(),
+                source_lang: None,
+                formality: None,
+            })
+            .await
+            .expect_err("the upload must fail");
+        assert_eq!(err.status(), Some(status));
 
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(
-        requests.len(),
-        1,
-        "upload must be issued exactly once (billed on acceptance), got {}",
-        requests.len()
-    );
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), expected, "HTTP {status}");
+    }
 }
 
 #[tokio::test]
@@ -264,13 +358,13 @@ async fn poll_times_out_after_300_seconds_of_waiting() {
         .await
         .expect_err("a never-finishing document must time out");
     match err {
-        deepl::Error::Document { message, .. } => {
+        deepl::Error::DocumentTranslation { source, .. } => {
             assert!(
-                message.contains("300 seconds"),
-                "unexpected message: {message}"
+                source.to_string().contains("300 seconds"),
+                "unexpected message: {source}"
             );
         }
-        other => panic!("expected Error::Document timeout, got {other:?}"),
+        other => panic!("expected Error::DocumentTranslation timeout, got {other:?}"),
     }
     let _ = std::fs::remove_file(&input);
 }

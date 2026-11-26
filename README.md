@@ -10,8 +10,8 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
 - **Multilingual glossaries** (v3)
 - **Write / rephrase**, style rules, and translation-memory listing
 - **Languages and usage** lookup
-- **Free/Pro endpoint auto-detection**, automatic retries with full-jitter
-  backoff, connection pooling, and a typed error taxonomy
+- **Free/Pro endpoint auto-detection**, automatic retries with exponential
+  backoff, per-attempt timeouts, connection pooling, and typed errors
 
 Realtime voice, admin endpoints, and the legacy glossary v2 API are out of scope.
 
@@ -44,7 +44,7 @@ default; enable the `native-tls` feature to use the platform TLS stack.
 ```rust
 #[tokio::main]
 async fn main() -> Result<(), deepl::Error> {
-    let client = deepl::DeepL::new("your-key:fx"); // :fx => Free endpoint
+    let client = deepl::DeepLClient::new("your-key:fx")?; // :fx => Free endpoint
 
     let results = client.translate_text(["Hello, world!"], "DE").send().await?;
     println!("{}", results[0].text);              // "Hallo, Welt!"
@@ -54,12 +54,14 @@ async fn main() -> Result<(), deepl::Error> {
 }
 ```
 
-Point the client at a mock or on-prem server with the builder (`build()` returns
-`Result`, since options like a proxy URL can be invalid):
+Point the client at another server with the builder:
 
 ```rust
-let client = deepl::DeepL::builder("your-key").server_url("http://localhost:3000").build()?;
+let client = deepl::DeepLClient::builder("your-key").server_url("http://localhost:3000").build()?;
 ```
+
+`deepl::is_free_account_auth_key(key)` tells whether a key is a DeepL API Free
+key (it ends with `:fx`).
 
 ### Languages and usage
 
@@ -115,46 +117,87 @@ println!("{}", entries.entries);
 client.delete_glossary(&glossary.glossary_id).await?;
 ```
 
-### Exceptions
+### Errors
 
-All fallible operations return `Result<T, deepl::Error>`. The error enum maps
-DeepL's status codes to typed variants:
+All fallible operations return `Result<T, deepl::Error>`. Every error from an
+API response keeps the API's error message. `Error::status()` returns the HTTP
+status if there was a response, and `Error::should_retry()` whether repeating
+the call could succeed.
 
 | Variant | Meaning |
 |---|---|
-| `Error::Auth` | 403 — auth key rejected |
-| `Error::TooManyRequests` | 429 — rate limited |
-| `Error::Quota` | 456 — character quota exhausted |
-| `Error::Api { status, body }` | any other non-success status |
-| `Error::Network(_)` | transport-level failure |
-| `Error::Document { handle, message }` | document translation failed; handle retained for recovery |
+| `Error::Authorization { status, message }` | 401 or 403: the auth key is invalid or not allowed |
+| `Error::NotFound { message }` | 404 |
+| `Error::TooManyRequests { message }` | 429, after all retries |
+| `Error::QuotaExceeded { message }` | 456: character or document quota exceeded |
+| `Error::Api { status, message, should_retry }` | 400, any other status, or a response that does not parse |
+| `Error::Connection { message, should_retry }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
+| `Error::Argument(_)` | an invalid argument, raised before any request |
 | `Error::Io(_)` | local file read/write failure (document APIs) |
-| `Error::Config(_)` | invalid client configuration (e.g. a malformed proxy URL) |
+| `Error::DocumentTranslation { handle, source }` | document translation failed; the handle is kept so you can poll or download again |
 
 ### Configuration
 
-`DeepL::new` is the zero-config constructor; `DeepL::builder` exposes the knobs
-(and returns `Result`, since e.g. a proxy URL can be invalid):
+`DeepLClient::new(key)` uses the defaults; `DeepLClient::builder(key)` sets the
+options. Both return `Err(Error::Argument)` for an empty key (the key is
+trimmed), a `server_url` or `proxy` that is not an absolute `http`/`https` URL
+with a host, or an invalid header.
 
 ```rust
 use std::time::Duration;
 
-let client = deepl::DeepL::builder("your-key:fx")
-    .timeout(Duration::from_secs(30))
-    .proxy("http://proxy.internal:8080")
-    .user_agent("my-app/1.0")
+let client = deepl::DeepLClient::builder("your-key:fx")
+    .server_url("https://api-free.deepl.com")
+    .headers([("X-My-Header", "1")])
+    .max_retries(5)
+    .timeout(Duration::from_secs(10))
+    .proxy("http://proxy.example.com:8080")
+    .send_platform_info(true)
+    .app_info("my-app", "1.2.3")
     .build()?;
 ```
 
-- **Endpoint** — auto-detected from the `:fx` suffix; override with `server_url(...)`.
-- **User-Agent** — defaults to `deepl-rust/<version> (<os>; <arch>)`;
-  `send_platform_info(false)` drops the `(os; arch)` suffix, or `user_agent(..)`
-  overrides it entirely.
-- **Timeout / proxy** — `timeout(..)`, `proxy(..)`.
-- **TLS** — `rustls` by default; `danger_accept_invalid_certs(true)` disables
-  verification (testing only).
-- **Retries** — automatic on 429/5xx with full-jitter backoff (see above).
-- **Connection pooling** — on by default; the client is cheap to clone.
+- `server_url(..)`: the API base URL; a path prefix in it is kept. Default:
+  `https://api-free.deepl.com` for a key ending in `:fx`, else
+  `https://api.deepl.com`.
+- `headers(..)`: extra headers sent with every request. A header the client
+  also sets is replaced (case-insensitive), `Authorization` and `User-Agent`
+  included; `Content-Type`, `Content-Length`, `Transfer-Encoding` and `Host`
+  keep the client's value.
+- `max_retries(..)`: retries after the first attempt, default 5.
+- `timeout(..)`: timeout of each attempt, connection setup included, default
+  10 s. An attempt may run until the retry backoff for it ends, if that is
+  later.
+- `proxy(..)`: an `http` or `https` proxy URL.
+- `send_platform_info(..)`: the `User-Agent` is `deepl-rust/<version>`,
+  followed by ` (<os> <arch>) rustc/<version>` unless this is `false`.
+- `app_info(name, version)`: appends ` <name>/<version>` to the `User-Agent`.
+- `danger_accept_invalid_certs(true)`: disables TLS certificate verification
+  (testing only).
+- `sleeper(..)`: replaces the wait between retries and polls (for tests).
+
+Request builders whose method sends a body (`translate_text`, `rephrase_text`,
+`create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
+body last, replacing a field the client sets, sent as given (`null` included).
+
+### Retries
+
+Requests are retried on HTTP 429, any 5xx, and transient network failures
+(DNS, refused or reset connections, timeouts, unreachable hosts). TLS errors
+and error answers from a proxy are never retried. The first wait is 1 s; each
+next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
+`Retry-After` headers are ignored.
+
+Calls that create a resource (`create_glossary`, `create_style_rule`,
+`add_custom_instruction`, `upload_document`) are retried only when the request
+was not sent: on HTTP 429 and on failures before the request was written
+(including a proxy that closes the connection before answering). For these
+calls `should_retry()` is false for a 5xx answer or a failure after sending,
+except for a response body cut off mid-read.
+
+### Limits
+
+- Error messages taken from API responses are cut to 500 characters.
 
 ## Issues
 
@@ -165,7 +208,8 @@ an issue.
 
 ```bash
 cargo build
-cargo test            # unit + wiremock integration; live test runs when DEEPL_API_KEY is set
+cargo test --all-targets   # offline tests; the real-API tests skip without a key
+DEEPL_AUTH_KEY=your-key cargo test --test live   # real-API tests; DEEPL_SERVER_URL overrides the server
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 ```

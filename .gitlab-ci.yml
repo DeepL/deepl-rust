@@ -194,7 +194,6 @@ test_offline_manual:
   stage: test
   extends: .test
   script:
-    - export DEEPL_API_KEY="$DEEPL_AUTH_KEY"
     - cargo test --test live
 
 test_real_api_scheduled:

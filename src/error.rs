@@ -2,88 +2,214 @@ use thiserror::Error;
 
 use crate::types::DocumentHandle;
 
-/// Max bytes of an API error body retained in [`Error::Api`] — bounds leakage
-/// of user text / handles into error values.
-const MAX_ERROR_BODY: usize = 200;
+/// Max characters of an API error message kept in an [`Error`]: bounds how much
+/// response text (user content, document details) ends up in error values.
+const MAX_ERROR_MESSAGE: usize = 500;
 
-/// Errors surfaced by the DeepL client.
+/// Errors returned by the DeepL client.
 ///
-/// Covers the auth/rate-limit/quota status codes (403/429/456), any other
-/// non-success response ([`Error::Api`]), transport failures
-/// ([`Error::Network`]), a failed/timed-out document translation carrying its
-/// handle for recovery ([`Error::Document`]), local I/O ([`Error::Io`]), and
-/// invalid client configuration ([`Error::Config`]).
+/// Every variant built from an API response keeps the API's error message.
+/// [`Error::status`] returns the HTTP status where there was a response, and
+/// [`Error::should_retry`] whether repeating the call could succeed.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// 403 — the auth key was rejected.
-    #[error("authentication failed (check your DeepL auth key)")]
-    Auth,
-
-    /// 429 — too many requests; the client backs off and retries.
-    #[error("too many requests; retry after backoff")]
-    TooManyRequests,
-
-    /// 456 — the account's character quota is exhausted.
-    #[error("quota exceeded for the current billing period")]
-    Quota,
-
-    /// Any other non-success HTTP status. The body is truncated.
-    #[error("DeepL API returned status {status}: {body}")]
-    Api {
-        /// The HTTP status code returned by the API.
+    /// HTTP 401 or 403: the auth key is invalid or not allowed to do this.
+    #[error("authorization failed (HTTP {status}): {message}")]
+    Authorization {
+        /// The HTTP status, 401 or 403.
         status: u16,
-        /// The response body, truncated to bound leakage.
-        body: String,
-    },
-
-    /// Transport-level failure. The URL is stripped (it may carry document
-    /// handles), so neither `Display` nor the source echoes it.
-    #[error("network error: {0}")]
-    Network(#[source] reqwest::Error),
-
-    /// A document translation failed (or timed out) server-side. Carries the
-    /// [`DocumentHandle`] so the caller can re-poll or re-download without
-    /// re-uploading (which would re-bill).
-    #[error("document translation failed: {message}")]
-    Document {
-        /// The handle for the failed translation, for recovery.
-        handle: DocumentHandle,
-        /// The server-provided reason, when available.
+        /// The API's error message.
         message: String,
     },
 
-    /// A local I/O failure reading the input or writing the downloaded result.
+    /// HTTP 404: the resource was not found.
+    #[error("not found: {message}")]
+    NotFound {
+        /// The API's error message.
+        message: String,
+    },
+
+    /// HTTP 429 after all retries.
+    #[error("too many requests: {message}")]
+    TooManyRequests {
+        /// The API's error message.
+        message: String,
+    },
+
+    /// HTTP 456: the character or document quota is exceeded.
+    #[error("quota exceeded: {message}")]
+    QuotaExceeded {
+        /// The API's error message.
+        message: String,
+    },
+
+    /// Any other error from the API: HTTP 400 and every status without its own
+    /// variant, a response that does not parse, or a failure the API reports
+    /// in a response body (such as a document translation that failed).
+    #[error("{}", api_display(status, message))]
+    Api {
+        /// The HTTP status of the failed response, if the failure had one.
+        status: Option<u16>,
+        /// The API's error message, or what failed.
+        message: String,
+        /// Whether a retry could succeed (HTTP 429 or 5xx).
+        should_retry: bool,
+    },
+
+    /// The request got no HTTP response: DNS, connect, TLS, proxy, timeout or
+    /// connection reset.
+    #[error("connection failure: {message}")]
+    Connection {
+        /// What failed. Never contains the request URL.
+        message: String,
+        /// Whether a retry could succeed.
+        should_retry: bool,
+    },
+
+    /// An argument is invalid; raised before any request is sent.
+    #[error("invalid argument: {0}")]
+    Argument(String),
+
+    /// A local I/O failure reading an input file or writing an output file.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// Invalid client configuration (e.g. a malformed proxy URL, or the HTTP
-    /// client could not be built).
-    #[error("client configuration error: {0}")]
-    Config(String),
+    /// A document translation failed. Carries the [`DocumentHandle`] once the
+    /// document was uploaded, so the caller can poll or download again without
+    /// uploading (and paying for) it again.
+    #[error("document translation failed: {source}")]
+    DocumentTranslation {
+        /// The handle of the uploaded document, if the upload succeeded.
+        handle: Option<DocumentHandle>,
+        /// The cause.
+        #[source]
+        source: Box<Error>,
+    },
+}
+
+fn api_display(status: &Option<u16>, message: &str) -> String {
+    match status {
+        Some(status) => format!("DeepL API error (HTTP {status}): {message}"),
+        None => format!("DeepL API error: {message}"),
+    }
 }
 
 impl Error {
-    /// Wrap a transport error, stripping the URL so it cannot leak.
-    pub(crate) fn network(e: reqwest::Error) -> Self {
-        Error::Network(e.without_url())
+    /// The HTTP status of the failed response, if there was one.
+    #[must_use]
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Error::Authorization { status, .. } => Some(*status),
+            Error::NotFound { .. } => Some(404),
+            Error::TooManyRequests { .. } => Some(429),
+            Error::QuotaExceeded { .. } => Some(456),
+            Error::Api { status, .. } => *status,
+            Error::DocumentTranslation { source, .. } => source.status(),
+            _ => None,
+        }
     }
 
-    /// Wrap a client-construction error (proxy URL / TLS / builder), stripping
-    /// the URL so it cannot leak.
-    pub(crate) fn config(e: reqwest::Error) -> Self {
-        Error::Config(e.without_url().to_string())
+    /// Whether repeating the call could succeed: HTTP 429, any 5xx, and
+    /// transient network failures. Never for TLS errors or an error answer from
+    /// a proxy. For calls that create a resource, a network failure counts only
+    /// if the request was not sent, or if the response body was cut off.
+    #[must_use]
+    pub fn should_retry(&self) -> bool {
+        match self {
+            Error::TooManyRequests { .. } => true,
+            Error::Api { should_retry, .. } | Error::Connection { should_retry, .. } => {
+                *should_retry
+            }
+            Error::DocumentTranslation { source, .. } => source.should_retry(),
+            _ => false,
+        }
+    }
+
+    /// A response that does not match the documented shape.
+    pub(crate) fn parse(status: u16, e: serde_json::Error) -> Self {
+        Error::Api {
+            status: Some(status),
+            message: format!("unexpected response: {e}"),
+            should_retry: false,
+        }
     }
 }
 
-/// Map a non-success HTTP status to a typed [`Error`], truncating the body.
-pub(crate) fn map_status(status: u16, body: String) -> Error {
+/// Map a non-success HTTP status and its body to an [`Error`], keeping the API
+/// message (`message` and `detail` of a JSON body, else the raw body).
+/// `retry_5xx` is false for calls that create a resource: the server got the
+/// request, so repeating it could create the resource twice.
+pub(crate) fn from_response(status: u16, body: &[u8], retry_5xx: bool) -> Error {
+    let message = truncate(api_message(body));
     match status {
-        403 => Error::Auth,
-        429 => Error::TooManyRequests,
-        456 => Error::Quota,
+        401 | 403 => Error::Authorization { status, message },
+        404 => Error::NotFound { message },
+        429 => Error::TooManyRequests { message },
+        456 => Error::QuotaExceeded { message },
         _ => Error::Api {
-            status,
-            body: body.chars().take(MAX_ERROR_BODY).collect(),
+            status: Some(status),
+            message,
+            should_retry: retry_5xx && status >= 500,
         },
+    }
+}
+
+fn api_message(body: &[u8]) -> String {
+    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_slice(body) {
+        let text = |key: &str| match obj.get(key) {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(serde_json::Value::Null) | None => None,
+            Some(other) => Some(other.to_string()),
+        };
+        match (text("message"), text("detail")) {
+            (Some(m), Some(d)) => return format!("{m}, detail: {d}"),
+            (Some(m), None) => return m,
+            (None, Some(d)) => return d,
+            (None, None) => {}
+        }
+    }
+    String::from_utf8_lossy(body).into_owned()
+}
+
+fn truncate(message: String) -> String {
+    if message.chars().count() <= MAX_ERROR_MESSAGE {
+        return message;
+    }
+    let mut cut: String = message.chars().take(MAX_ERROR_MESSAGE).collect();
+    cut.push('…');
+    cut
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_message_and_detail() {
+        let e = from_response(
+            400,
+            br#"{"message":"Bad request","detail":"Value for 'target_lang' not supported."}"#,
+            true,
+        );
+        assert!(matches!(&e, Error::Api { message, .. }
+            if message == "Bad request, detail: Value for 'target_lang' not supported."));
+    }
+
+    #[test]
+    fn falls_back_to_the_raw_body() {
+        let e = from_response(502, b"<html>bad gateway</html>", true);
+        assert!(matches!(&e, Error::Api { message, should_retry: true, .. }
+            if message == "<html>bad gateway</html>"));
+    }
+
+    #[test]
+    fn truncates_long_messages() {
+        let body = "x".repeat(2 * MAX_ERROR_MESSAGE);
+        let e = from_response(400, body.as_bytes(), true);
+        let Error::Api { message, .. } = e else {
+            panic!("expected Api")
+        };
+        assert_eq!(message.chars().count(), MAX_ERROR_MESSAGE + 1);
     }
 }

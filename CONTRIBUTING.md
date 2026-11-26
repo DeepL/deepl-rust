@@ -23,7 +23,7 @@ it's something we'd accept.
 
 ```bash
 cargo build
-cargo test                              # unit + wiremock integration (+ live when DEEPL_API_KEY set)
+cargo test                              # unit + wiremock integration (+ live when DEEPL_AUTH_KEY set)
 cargo fmt --all -- --check              # formatting
 cargo clippy --all-targets -- -D warnings
 ```
@@ -33,7 +33,7 @@ Practices for this repo:
 - **TDD** — write a failing test first, then the minimal code to pass it, then
   refactor. Group tests with the logic they cover.
 - **Tests** — unit + `wiremock` HTTP-mock integration are the required, hermetic
-  CI gate; live tests (gated on `DEEPL_API_KEY`) validate against the real API.
+  CI gate; live tests (gated on `DEEPL_AUTH_KEY`) validate against the real API.
 - **Commits** — [Conventional Commits](https://www.conventionalcommits.org/),
   one logical change per commit.
 - **Versioning** — [Semantic Versioning](https://semver.org/). `0.x` while

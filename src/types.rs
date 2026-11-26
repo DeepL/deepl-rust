@@ -139,7 +139,7 @@ pub enum EntriesFormat {
 /// A glossary dictionary for one translation direction, carrying its entries.
 ///
 /// Used both as request input (create / replace a dictionary) and as the body
-/// returned by [`crate::DeepL::get_glossary_entries`].
+/// returned by [`crate::DeepLClient::get_glossary_entries`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlossaryDictionary {
     /// The source language code (e.g. `"en"`).
@@ -154,7 +154,7 @@ pub struct GlossaryDictionary {
 
 /// Metadata for one dictionary within a glossary: the language pair and how
 /// many entries it holds (no entries themselves). Returned inside [`Glossary`]
-/// and by [`crate::DeepL::replace_glossary_dictionary`].
+/// and by [`crate::DeepLClient::replace_glossary_dictionary`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct GlossaryDictionaryInfo {
     /// The dictionary's source language code.
@@ -167,7 +167,7 @@ pub struct GlossaryDictionaryInfo {
 
 /// A multilingual (v3) glossary's metadata, as returned by the glossary
 /// endpoints. The entries themselves are fetched separately via
-/// [`crate::DeepL::get_glossary_entries`].
+/// [`crate::DeepLClient::get_glossary_entries`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct Glossary {
     /// The server-assigned glossary ID (a UUID).
@@ -330,12 +330,12 @@ pub(crate) struct TranslationMemoryList {
 
 /// Identifies an in-progress document translation. Both fields are needed to
 /// poll status or download the result; the key is returned only once (at
-/// upload), so it is retained in [`crate::Error::Document`] on failure for
+/// upload), so it is retained in [`crate::Error::DocumentTranslation`] on failure for
 /// recovery.
 ///
 /// `document_key` is a bearer credential (it authorizes downloading the
 /// translated document), so [`Debug`] redacts it — it never appears in logs or
-/// error output even though [`crate::Error::Document`] derives `Debug`.
+/// error output even though [`crate::Error`] derives `Debug`.
 #[derive(Clone, Deserialize)]
 pub struct DocumentHandle {
     /// The server-assigned document ID.

@@ -1,15 +1,15 @@
 //! Create a multilingual glossary, read its entries back, then delete it.
 //!
 //! ```sh
-//! DEEPL_API_KEY=your-key:fx cargo run --example glossary
+//! DEEPL_AUTH_KEY=your-key:fx cargo run --example glossary
 //! ```
 
-use deepl::{DeepL, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, EntriesFormat, GlossaryDictionary};
 
 #[tokio::main]
 async fn main() -> Result<(), deepl::Error> {
-    let key = std::env::var("DEEPL_API_KEY").expect("set DEEPL_API_KEY");
-    let client = DeepL::new(key);
+    let key = std::env::var("DEEPL_AUTH_KEY").expect("set DEEPL_AUTH_KEY");
+    let client = DeepLClient::new(key)?;
 
     let glossary = client
         .create_glossary(

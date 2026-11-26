@@ -3,15 +3,15 @@
 //! Run with your DeepL key in the environment:
 //!
 //! ```sh
-//! DEEPL_API_KEY=your-key:fx cargo run --example translate
+//! DEEPL_AUTH_KEY=your-key:fx cargo run --example translate
 //! ```
 
-use deepl::{DeepL, Formality};
+use deepl::{DeepLClient, Formality};
 
 #[tokio::main]
 async fn main() -> Result<(), deepl::Error> {
-    let key = std::env::var("DEEPL_API_KEY").expect("set DEEPL_API_KEY");
-    let client = DeepL::new(key);
+    let key = std::env::var("DEEPL_AUTH_KEY").expect("set DEEPL_AUTH_KEY");
+    let client = DeepLClient::new(key)?;
 
     let results = client
         .translate_text(["Hello, world!", "How are you?"], "DE")
