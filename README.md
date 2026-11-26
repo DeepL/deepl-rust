@@ -284,11 +284,25 @@ Methods that address a glossary take its ID or a `MultilingualGlossaryInfo`.
 | `delete_multilingual_glossary(glossary)` | `()` |
 
 The create, update and replace methods return builders: finish them with
-`.send().await`; each has `extra_body_parameters(..)`. They return
-`Error::Argument` without sending a request for an empty glossary ID, name,
-language code or CSV content, a dictionary without entries, and an invalid
-term: each term is trimmed, and must then be non-empty and free of control
-characters (C0, C1, U+2028, U+2029).
+`.send().await`; each has `extra_body_parameters(..)`.
+
+Each method returns `Error::Argument` without sending a request for an empty
+glossary ID, an empty language code, and an invalid term: each term is
+trimmed, and must then be non-empty and free of control characters (C0, C1,
+U+2028, U+2029). Beyond that:
+
+- `create_multilingual_glossary`: an empty name, no dictionaries, or a
+  dictionary without entries.
+- `create_multilingual_glossary_from_csv`, `update_multilingual_glossary_name`:
+  an empty name.
+- `update_multilingual_glossary_dictionary`,
+  `replace_multilingual_glossary_dictionary`: a dictionary without entries.
+- `update_multilingual_glossary_dictionary_from_csv`,
+  `replace_multilingual_glossary_dictionary_from_csv`: empty CSV content.
+
+`update_multilingual_glossary` sends a dictionary without entries as given, and
+`create_multilingual_glossary_from_csv` sends empty CSV content as given; the
+API rejects them.
 
 ### Enum values
 
