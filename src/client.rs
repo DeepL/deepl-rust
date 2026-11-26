@@ -16,12 +16,13 @@ use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
     CustomInstruction, DictionaryEntriesList, DocumentHandle, DocumentStatus, Formality,
-    GlossaryEntries, GlossaryLanguagePair, GlossaryLanguagePairs, Language, ModelType,
-    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
-    MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef, RephraseResponse,
-    SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList, StyleRuleRef,
-    TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory,
-    TranslationMemoryList, TranslationMemoryRef, Usage, WriteResult, WritingStyle, WritingTone,
+    GlossaryEntries, GlossaryLanguagePair, Language, LanguageInclude, LanguageResource,
+    LanguageResourceName, LanguageSupport, ModelType, MultilingualGlossaryDictionaryEntries,
+    MultilingualGlossaryDictionaryInfo, MultilingualGlossaryInfo, MultilingualGlossaryList,
+    MultilingualGlossaryRef, RephraseResponse, SentenceSplittingMode, StyleProfileRef, StyleRule,
+    StyleRuleList, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
+    TranslateResponse, TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage,
+    WriteResult, WritingStyle, WritingTone,
 };
 
 /// Wait between document status requests.
@@ -106,17 +107,102 @@ impl DeepLClient {
         TranslateText::new(self, texts, target_lang.into())
     }
 
-    /// The source languages the API can translate from.
-    ///
-    /// `supports_formality` is always `false` on source languages.
+    /// The source languages for text translation, from
+    /// `GET /v3/languages?resource=translate_text`. Codes are in upper case;
+    /// `supports_formality` is `None`.
     pub async fn get_source_languages(&self) -> Result<Vec<Language>, Error> {
-        self.get_json("/v2/languages", &[("type", "source")]).await
+        let languages = self
+            .languages_for(LanguageResourceName::TranslateText, &[])
+            .await?;
+        Ok(languages
+            .into_iter()
+            .filter(|l| l.usable_as_source)
+            .map(|l| Language {
+                code: l.code.to_uppercase(),
+                name: l.name,
+                supports_formality: None,
+            })
+            .collect())
     }
 
-    /// The target languages the API can translate into, including which support
-    /// the `formality` option.
+    /// The target languages for text translation, from
+    /// `GET /v3/languages?resource=translate_text`. Codes are in upper case;
+    /// `supports_formality` tells whether the language supports the
+    /// `formality` option.
     pub async fn get_target_languages(&self) -> Result<Vec<Language>, Error> {
-        self.get_json("/v2/languages", &[("type", "target")]).await
+        let languages = self
+            .languages_for(LanguageResourceName::TranslateText, &[])
+            .await?;
+        Ok(languages
+            .into_iter()
+            .filter(|l| l.usable_as_target)
+            .map(|l| Language {
+                supports_formality: Some(l.features.contains_key("formality")),
+                code: l.code.to_uppercase(),
+                name: l.name,
+            })
+            .collect())
+    }
+
+    /// The source/target language pairs supported for glossaries, from
+    /// `GET /v3/languages?resource=glossary`: every language usable as a
+    /// source paired with every other language usable as a target. Codes are
+    /// in upper case.
+    pub async fn get_glossary_languages(&self) -> Result<Vec<GlossaryLanguagePair>, Error> {
+        let languages = self
+            .languages_for(LanguageResourceName::Glossary, &[])
+            .await?;
+        let codes = |usable: fn(&LanguageSupport) -> bool| -> Vec<String> {
+            languages
+                .iter()
+                .filter(|l| usable(l))
+                .map(|l| l.code.to_uppercase())
+                .collect()
+        };
+        let (sources, targets) = (codes(|l| l.usable_as_source), codes(|l| l.usable_as_target));
+        let mut pairs = Vec::new();
+        for source in &sources {
+            for target in targets.iter().filter(|t| *t != source) {
+                pairs.push(GlossaryLanguagePair {
+                    source_lang: source.clone(),
+                    target_lang: target.clone(),
+                });
+            }
+        }
+        Ok(pairs)
+    }
+
+    /// The DeepL API resources and their features, from
+    /// `GET /v3/languages/resources`.
+    pub async fn get_language_resources(&self) -> Result<Vec<LanguageResource>, Error> {
+        self.get_json("/v3/languages/resources", &[]).await
+    }
+
+    /// Begin querying the languages a resource supports, from
+    /// `GET /v3/languages`. Chain [`GetLanguagesForResource::include`] and
+    /// finish with [`GetLanguagesForResource::send`]. Language codes are
+    /// returned as the API sends them.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// use deepl::{LanguageInclude, LanguageResourceName};
+    /// let langs = client
+    ///     .get_languages_for_resource(LanguageResourceName::Write)
+    ///     .include([LanguageInclude::Beta])
+    ///     .send()
+    ///     .await?;
+    /// # let _ = langs; Ok(())
+    /// # }
+    /// ```
+    pub fn get_languages_for_resource(
+        &self,
+        resource: impl Into<LanguageResourceName>,
+    ) -> GetLanguagesForResource<'_> {
+        GetLanguagesForResource {
+            client: self,
+            resource: resource.into(),
+            include: Vec::new(),
+        }
     }
 
     /// Account usage and limits for the current billing period.
@@ -124,11 +210,14 @@ impl DeepLClient {
         self.get_json("/v2/usage", &[]).await
     }
 
-    /// The source/target language pairs supported for glossaries.
-    pub async fn get_glossary_language_pairs(&self) -> Result<Vec<GlossaryLanguagePair>, Error> {
-        let wrapper: GlossaryLanguagePairs =
-            self.get_json("/v2/glossary-language-pairs", &[]).await?;
-        Ok(wrapper.supported_languages)
+    async fn languages_for(
+        &self,
+        resource: LanguageResourceName,
+        include: &[LanguageInclude],
+    ) -> Result<Vec<LanguageSupport>, Error> {
+        let mut query = vec![("resource", resource.as_str())];
+        query.extend(include.iter().map(|i| ("include", i.as_str())));
+        self.get_json("/v3/languages", &query).await
     }
 
     /// Create a multilingual glossary from one or more dictionaries. Finish
@@ -782,12 +871,13 @@ impl DeepLClient {
         body: Option<&Value>,
         class: RetryClass,
     ) -> Result<Body, Error> {
-        let url = self.url(path);
+        let mut url = self.url(path);
+        for (i, (key, value)) in query.iter().enumerate() {
+            url.push(if i == 0 { '?' } else { '&' });
+            url.push_str(&format!("{}={}", segment(key), segment(value)));
+        }
         retry::send(self.sleeper.as_ref(), &self.retry, class, || {
             let mut req = self.http.request(method.clone(), url.as_str());
-            if !query.is_empty() {
-                req = req.query(query);
-            }
             if let Some(body) = body {
                 req = req.json(body);
             }
@@ -847,8 +937,8 @@ impl DeepLClient {
     }
 }
 
-/// Percent-encode an id for use as one URL path segment (RFC 3986): every
-/// byte except the unreserved characters, so a space is `%20`.
+/// Percent-encode an id for use as one URL path segment or query value
+/// (RFC 3986): every byte except the unreserved characters, so a space is `%20`.
 fn segment(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for b in id.bytes() {
@@ -1674,6 +1764,39 @@ impl UpdateMultilingualGlossary<'_> {
             dictionaries,
         };
         self.client.patch_glossary(&path, body, &self.extra).await
+    }
+}
+
+/// A pending request from [`DeepLClient::get_languages_for_resource`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct GetLanguagesForResource<'a> {
+    client: &'a DeepLClient,
+    resource: LanguageResourceName,
+    include: Vec<LanguageInclude>,
+}
+
+impl GetLanguagesForResource<'_> {
+    /// Languages and features to include in addition to stable ones, sent as
+    /// one `include` query parameter each.
+    pub fn include<I: Into<LanguageInclude>>(
+        mut self,
+        include: impl IntoIterator<Item = I>,
+    ) -> Self {
+        self.include = include.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Check the arguments, then fetch the languages.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the resource
+    /// is empty.
+    pub async fn send(self) -> Result<Vec<LanguageSupport>, Error> {
+        if self.resource.as_str().is_empty() {
+            return Err(Error::Argument("resource must not be empty".to_string()));
+        }
+        self.client
+            .languages_for(self.resource, &self.include)
+            .await
     }
 }
 
