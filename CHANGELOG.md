@@ -153,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   case.
 - Query values are percent-encoded with a space as `%20`.
 
+- **Breaking:** `TranslationMemory` is now `TranslationMemoryInfo`, with
+  `creation_time` and `updated_time`; `segment_count` is a `u32`.
+- **Breaking:** `list_translation_memories` returns a request builder with
+  `page(..)` and `page_size(..)`; finish it with `.send().await`.
+
 ### Removed
 
 - **Breaking:** `Usage::document` and `Usage::team_document`; the API returns
@@ -171,6 +176,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The real-API tests read `DEEPL_AUTH_KEY` instead of `DEEPL_API_KEY`.
 
 ### Added
+
+- Translation memories: `get_translation_memory`,
+  `delete_translation_memory`, `list_translation_memory_segments` (cursor
+  pages, text filter), `create_translation_memory_import`,
+  `create_translation_memory_export` and `get_translation_memory_job`, with
+  the `TranslationMemorySegments`, `TranslationMemorySegment`,
+  `TranslationMemoryTargetSegment`, `TranslationMemoryImport`,
+  `TranslationMemoryExport`, `TranslationMemoryJob` and
+  `TranslationMemoryJobResult` models, the open `TranslationMemoryJobStatus`
+  enum and `TranslationMemoryJobRef`. The import and export requests are
+  retried only when they were not sent.
 
 - Spoken terms: `create_spoken_terms`, `list_spoken_terms`,
   `get_spoken_terms`, `update_spoken_terms`, `delete_spoken_terms`,

@@ -7,7 +7,7 @@ use std::pin::Pin;
 
 use deepl::{
     DeepLClient, Error, MultilingualGlossaryInfo, MultilingualGlossaryRef, StyleProfile,
-    StyleRuleInfo, StyleRuleRef, TranslationMemory, TranslationMemoryRef,
+    StyleRuleInfo, StyleRuleRef, TranslationMemoryInfo, TranslationMemoryRef,
 };
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, header, method, path};
@@ -196,8 +196,9 @@ async fn create_sends_every_option_and_extra_parameters() {
         "creation_time": "2026-04-01T16:34:25.223Z", "updated_time": "2026-04-01T16:34:25.223Z"
     }))
     .unwrap();
-    let memory: TranslationMemory = serde_json::from_value(json!({
-        "translation_memory_id": "t2", "name": "m", "source_language": "en"
+    let memory: TranslationMemoryInfo = serde_json::from_value(json!({
+        "translation_memory_id": "t2", "name": "m", "source_language": "en",
+        "target_languages": ["de"], "segment_count": 1
     }))
     .unwrap();
     let profile = client
