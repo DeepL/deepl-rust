@@ -5,13 +5,24 @@
 //! full HTTP path — including Free/Pro auto-detection — and validate the shared
 //! fixtures against the API's actual behavior. Each test that creates a remote
 //! resource (e.g. a glossary) cleans it up before returning.
+//!
+//! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
+//! instead of the production endpoint picked from the key.
 
 use deepl::{DeepL, DocStatus, EntriesFormat, GlossaryDictionary};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
 fn live_client() -> Option<DeepL> {
     match std::env::var("DEEPL_API_KEY") {
-        Ok(k) if !k.is_empty() => Some(DeepL::new(k)),
+        Ok(k) if !k.is_empty() => match std::env::var("DEEPL_SERVER_URL") {
+            Ok(url) if !url.is_empty() => Some(
+                DeepL::builder(k)
+                    .server_url(url)
+                    .build()
+                    .expect("live client should build"),
+            ),
+            _ => Some(DeepL::new(k)),
+        },
         _ => {
             eprintln!("DEEPL_API_KEY not set; skipping live test");
             None
