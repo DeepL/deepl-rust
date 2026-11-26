@@ -177,3 +177,83 @@ async fn live_rephrase_text() {
     assert!(!out[0].text.is_empty());
     eprintln!("live rephrase: {:?}", out[0].text);
 }
+
+/// A minimal forward proxy for one test: answers CONNECT with 200 and relays
+/// bytes. Returns its URL and the CONNECT targets it saw.
+async fn forward_proxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let targets = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = targets.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") {
+                    if client.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let mut parts = head.split_whitespace();
+                if parts.next() != Some("CONNECT") {
+                    return;
+                }
+                let target = parts.next().unwrap_or_default().to_string();
+                seen.lock().unwrap().push(target.clone());
+                let Ok(mut upstream) = tokio::net::TcpStream::connect(&target).await else {
+                    return;
+                };
+                if client
+                    .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            });
+        }
+    });
+    (url, targets)
+}
+
+#[tokio::test]
+async fn live_requests_go_through_the_proxy() {
+    let Some(_) = live_client() else { return };
+    let key = std::env::var("DEEPL_AUTH_KEY").unwrap();
+    let server_url = match std::env::var("DEEPL_SERVER_URL") {
+        Ok(url) if !url.is_empty() => url,
+        _ if deepl::is_free_account_auth_key(&key) => "https://api-free.deepl.com".to_string(),
+        _ => "https://api.deepl.com".to_string(),
+    };
+    let authority = server_url
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    let expected = if authority.contains(':') {
+        authority
+    } else {
+        format!("{authority}:443")
+    };
+
+    let (proxy, targets) = forward_proxy().await;
+    let client = DeepLClient::builder(key)
+        .server_url(server_url)
+        .proxy(proxy)
+        .build()
+        .expect("proxied client should build");
+    let usage = client
+        .get_usage()
+        .await
+        .expect("a request through the proxy should succeed");
+    assert!(usage.character.is_some());
+    assert_eq!(targets.lock().unwrap().first(), Some(&expected));
+}
