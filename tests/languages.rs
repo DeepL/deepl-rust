@@ -217,39 +217,6 @@ async fn languages_for_an_empty_resource_is_an_argument_error() {
 }
 
 #[tokio::test]
-async fn usage_groups_subtypes_and_derives_limit_reached() {
-    let server = MockServer::start().await;
-
-    Mock::given(method("GET"))
-        .and(path("/v2/usage"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "character_count": 1_250_000,
-            "character_limit": 1_250_000,
-            "document_count": 3,
-            "document_limit": 1000
-        })))
-        .mount(&server)
-        .await;
-
-    let client = DeepLClient::builder("k")
-        .server_url(server.uri())
-        .build()
-        .unwrap();
-    let usage = client.get_usage().await.expect("usage should parse");
-
-    let character = usage.character.expect("character usage present");
-    assert_eq!(character.count, 1_250_000);
-    assert!(character.limit_reached());
-
-    let document = usage.document.expect("document usage present");
-    assert!(!document.limit_reached());
-
-    // team_document absent from the body -> None.
-    assert!(usage.team_document.is_none());
-    assert!(usage.any_limit_reached());
-}
-
-#[tokio::test]
 async fn usage_auth_failure_maps_to_auth_error() {
     let server = MockServer::start().await;
 

@@ -205,7 +205,9 @@ impl DeepLClient {
         }
     }
 
-    /// Account usage and limits for the current billing period.
+    /// Account usage and limits for the current billing period: characters of
+    /// the account and of this API key, speech minutes, usage per product and
+    /// the period's start and end. Fields the account does not have are `None`.
     pub async fn get_usage(&self) -> Result<Usage, Error> {
         self.get_json("/v2/usage", &[]).await
     }

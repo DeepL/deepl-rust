@@ -220,8 +220,11 @@ let write_langs = client
     .await?;
 
 let usage = client.get_usage().await?;
-if usage.any_limit_reached() {
-    eprintln!("a usage limit has been reached this billing period");
+if let Some(character) = usage.character {
+    println!("characters: {} of {}", character.count, character.limit);
+}
+if usage.any_character_limit_reached() {
+    eprintln!("a character limit has been reached this billing period");
 }
 ```
 
@@ -240,6 +243,15 @@ if usage.any_limit_reached() {
   `LanguageInclude::External` (or any string), to include beta languages and
   features or features that rely on third-party providers. `send()` returns
   `Error::Argument` without sending a request if `resource` is empty.
+- `get_usage` returns the usage of the current billing period as `Usage`:
+  `character` (the account) and `api_key_character` (this API key) count
+  characters of translate and write; `speech_to_text_minutes` and
+  `speech_to_speech_minutes` count minutes. Each is a `UsageDetail` with
+  `count`, `limit` and `limit_reached()`, and is `None` when the account does
+  not have it. `products` lists the usage per product (`UsageProduct`), and
+  `start_time`/`end_time` bound the billing period. `any_character_limit_reached()`
+  is true when `character` or `api_key_character` has reached its limit; the
+  speech minutes are not considered.
 
 ### Improving text (write/rephrase)
 
