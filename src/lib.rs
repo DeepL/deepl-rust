@@ -25,8 +25,8 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CreateStyleRule, DeepLClient, DeepLClientBuilder, DocumentUpload, NewCustomInstruction,
-    RephraseText, TranslateText,
+    CreateStyleRule, DeepLClient, DeepLClientBuilder, NewCustomInstruction, RephraseText,
+    TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};

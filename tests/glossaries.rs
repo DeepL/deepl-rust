@@ -389,3 +389,22 @@ fn entries_format_serializes_to_wire_values() {
         Value::String("csv".to_string())
     );
 }
+
+#[tokio::test]
+async fn glossary_ids_are_percent_encoded_in_paths() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
+
+    client.delete_glossary("a/b? c").await.unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs[0].url.path(), "/v3/glossaries/a%2Fb%3F%20c");
+}

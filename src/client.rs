@@ -1,35 +1,30 @@
 use std::fmt;
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
-    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, Formality, Glossary,
-    GlossaryDictionary, GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair,
-    GlossaryLanguagePairs, GlossaryList, Language, ModelType, MultilingualGlossaryRef,
-    RephraseResponse, SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList,
-    StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse,
-    TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage, WriteResult,
-    WritingStyle, WritingTone,
+    CustomInstruction, DocumentHandle, DocumentStatus, Formality, Glossary, GlossaryDictionary,
+    GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair, GlossaryLanguagePairs,
+    GlossaryList, Language, ModelType, MultilingualGlossaryRef, RephraseResponse,
+    SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList, StyleRuleRef,
+    TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory,
+    TranslationMemoryList, TranslationMemoryRef, Usage, WriteResult, WritingStyle, WritingTone,
 };
 
-/// Total wait budget for document polling before declaring a timeout (5 min).
-const POLL_TIMEOUT_MS: u64 = 300_000;
-/// Minimum (and default) inter-poll interval.
-const POLL_MIN_MS: u64 = 5_000;
-/// Maximum inter-poll interval (the `seconds_remaining` hint is clamped to this).
-const POLL_MAX_MS: u64 = 30_000;
+/// Wait between document status requests.
+const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 const FREE_API_URL: &str = "https://api-free.deepl.com";
 const PRO_API_URL: &str = "https://api.deepl.com";
@@ -160,13 +155,13 @@ impl DeepLClient {
 
     /// Fetch a single glossary's metadata by ID.
     pub async fn get_glossary(&self, glossary_id: impl AsRef<str>) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         self.get_json(&path, &[]).await
     }
 
     /// Delete a glossary by ID.
     pub async fn delete_glossary(&self, glossary_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -176,7 +171,7 @@ impl DeepLClient {
         glossary_id: impl AsRef<str>,
         name: impl Into<String>,
     ) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         let body = NameBody { name: name.into() };
         self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
             .await
@@ -191,7 +186,7 @@ impl DeepLClient {
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
     ) -> Result<GlossaryDictionary, Error> {
-        let path = format!("/v3/glossaries/{}/entries", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}/entries", segment(glossary_id.as_ref()));
         let wrapper: GlossaryEntriesResponse = self
             .get_json(
                 &path,
@@ -215,7 +210,10 @@ impl DeepLClient {
         glossary_id: impl AsRef<str>,
         dictionary: GlossaryDictionary,
     ) -> Result<GlossaryDictionaryInfo, Error> {
-        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        let path = format!(
+            "/v3/glossaries/{}/dictionaries",
+            segment(glossary_id.as_ref())
+        );
         self.send_json(Method::PUT, &path, &dictionary, RetryClass::Full)
             .await
     }
@@ -227,7 +225,10 @@ impl DeepLClient {
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
     ) -> Result<(), Error> {
-        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        let path = format!(
+            "/v3/glossaries/{}/dictionaries",
+            segment(glossary_id.as_ref())
+        );
         self.send_no_content(
             Method::DELETE,
             &path,
@@ -301,7 +302,7 @@ impl DeepLClient {
 
     /// Fetch a single style rule list (with full detail) by ID.
     pub async fn get_style_rule(&self, style_id: impl AsRef<str>) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         self.get_json(&path, &[]).await
     }
 
@@ -311,7 +312,7 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         name: impl Into<String>,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         let body = NameBody { name: name.into() };
         self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
             .await
@@ -319,7 +320,7 @@ impl DeepLClient {
 
     /// Delete a style rule list by ID.
     pub async fn delete_style_rule(&self, style_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -330,7 +331,10 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         configured_rules: serde_json::Value,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}/configured_rules", style_id.as_ref());
+        let path = format!(
+            "/v3/style_rules/{}/configured_rules",
+            segment(style_id.as_ref())
+        );
         let body = ConfiguredRulesRequest { configured_rules };
         self.send_json(Method::PUT, &path, &body, RetryClass::Full)
             .await
@@ -342,7 +346,10 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         instruction: NewCustomInstruction,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}/custom_instructions", style_id.as_ref());
+        let path = format!(
+            "/v3/style_rules/{}/custom_instructions",
+            segment(style_id.as_ref())
+        );
         self.send_json(Method::POST, &path, &instruction, RetryClass::Create)
             .await
     }
@@ -355,8 +362,8 @@ impl DeepLClient {
     ) -> Result<CustomInstruction, Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.get_json(&path, &[]).await
     }
@@ -370,8 +377,8 @@ impl DeepLClient {
     ) -> Result<CustomInstruction, Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.send_json(Method::PUT, &path, &instruction, RetryClass::Full)
             .await
@@ -385,8 +392,8 @@ impl DeepLClient {
     ) -> Result<(), Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
@@ -397,41 +404,57 @@ impl DeepLClient {
         Ok(wrapper.translation_memories)
     }
 
-    /// Upload a document for translation, returning the [`DocumentHandle`] used
-    /// to poll and download.
+    /// Translate the document at `input` into `target_lang` and write the
+    /// result to `output`: upload, wait until done, download. Chain options,
+    /// then call [`send`](TranslateDocument::send).
     ///
-    /// Retried only on HTTP 429 and on failures before the upload was sent, as
-    /// the API bills an accepted upload.
-    pub async fn upload_document(&self, upload: DocumentUpload) -> Result<DocumentHandle, Error> {
-        let url = self.url("/v2/document");
-        let body = retry::send(
-            self.sleeper.as_ref(),
-            &self.retry,
-            RetryClass::Create,
-            || {
-                let mut form =
-                    reqwest::multipart::Form::new().text("target_lang", upload.target_lang.clone());
-                if let Some(source) = &upload.source_lang {
-                    form = form.text("source_lang", source.clone());
-                }
-                if let Some(formality) = &upload.formality {
-                    form = form.text("formality", formality.as_str().to_string());
-                }
-                form = form.part(
-                    "file",
-                    reqwest::multipart::Part::bytes(upload.content.clone())
-                        .file_name(upload.filename.clone()),
-                );
-                self.http.post(url.as_str()).multipart(form)
-            },
-        )
-        .await?;
-        parse(body)
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let status = client
+    ///     .translate_document("report.docx", "report.de.docx", "DE")
+    ///     .source_lang("EN")
+    ///     .send()
+    ///     .await?;
+    /// println!("billed: {:?}", status.billed_characters);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn translate_document(
+        &self,
+        input: impl AsRef<Path>,
+        output: impl AsRef<Path>,
+        target_lang: impl Into<String>,
+    ) -> TranslateDocument<'_> {
+        TranslateDocument {
+            client: self,
+            input: input.as_ref().to_path_buf(),
+            output: output.as_ref().to_path_buf(),
+            options: DocumentOptions::new(target_lang.into()),
+            timeout: None,
+        }
+    }
+
+    /// Upload the document at `input` for translation into `target_lang`.
+    /// [`send`](TranslateDocumentUpload::send) returns the [`DocumentHandle`]
+    /// to check, wait for and download the translation.
+    pub fn translate_document_upload(
+        &self,
+        input: impl AsRef<Path>,
+        target_lang: impl Into<String>,
+    ) -> TranslateDocumentUpload<'_> {
+        TranslateDocumentUpload {
+            client: self,
+            input: input.as_ref().to_path_buf(),
+            options: DocumentOptions::new(target_lang.into()),
+        }
     }
 
     /// Fetch the current status of a document translation.
-    pub async fn document_status(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
-        let path = format!("/v2/document/{}", handle.document_id);
+    pub async fn translate_document_get_status(
+        &self,
+        handle: &DocumentHandle,
+    ) -> Result<DocumentStatus, Error> {
+        let path = format!("/v2/document/{}", segment(&handle.document_id));
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
         };
@@ -439,98 +462,147 @@ impl DeepLClient {
             .await
     }
 
-    /// Stream a finished translation to `output`, one chunk at a time so even
-    /// large files download with bounded memory.
-    pub async fn download_document(
+    /// Wait until a document translation is done, checking its status every
+    /// 5 s. Chain [`timeout`](TranslateDocumentWaitUntilDone::timeout), then
+    /// call [`send`](TranslateDocumentWaitUntilDone::send).
+    pub fn translate_document_wait_until_done<'a>(
+        &'a self,
+        handle: &'a DocumentHandle,
+    ) -> TranslateDocumentWaitUntilDone<'a> {
+        TranslateDocumentWaitUntilDone {
+            client: self,
+            handle,
+            timeout: None,
+        }
+    }
+
+    /// Download a finished translation to `output`, streamed in chunks. The
+    /// file must not exist yet; it is created before any request and removed
+    /// if the download fails.
+    ///
+    /// Returns [`Error::DocumentNotReady`] if the translation is not done (HTTP
+    /// 503, after retries), and [`Error::Io`] without sending a request if
+    /// `output` exists or cannot be created. A download cut off mid-body is
+    /// retried from the start.
+    pub async fn translate_document_download(
         &self,
         handle: &DocumentHandle,
         output: impl AsRef<Path>,
     ) -> Result<(), Error> {
-        let url = self.url(&format!("/v2/document/{}/result", handle.document_id));
-        let body = DocumentKeyBody {
-            document_key: &handle.document_key,
-        };
-        let mut resp =
-            retry::send_streaming(self.sleeper.as_ref(), &self.retry, RetryClass::Full, || {
-                self.http.post(url.as_str()).json(&body)
-            })
-            .await?;
-
-        let mut file = tokio::fs::File::create(output).await?;
-        while let Some(chunk) = resp.chunk().await.map_err(|e| Error::Connection {
-            message: e.without_url().to_string(),
-            should_retry: true,
-        })? {
-            file.write_all(&chunk).await?;
-        }
-        file.flush().await?;
+        let (output, file) = NewOutput::create(output.as_ref()).await?;
+        self.download_into(handle, &file).await?;
+        drop(file);
+        output.keep();
         Ok(())
     }
 
-    /// Read a file, upload it, poll to completion, and stream the result to
-    /// `output`. If the translation fails, the returned [`Error::DocumentTranslation`] carries the handle,
-    /// so a caller can re-poll/re-download without re-uploading (re-billing).
-    pub async fn translate_document_from_path(
+    async fn download_into(
         &self,
-        input: impl AsRef<Path>,
-        output: impl AsRef<Path>,
-        target_lang: impl Into<String>,
-    ) -> Result<DocumentStatus, Error> {
-        let input = input.as_ref();
-        let content = tokio::fs::read(input).await?;
-        let filename = input
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("document")
-            .to_string();
-
-        let handle = self
-            .upload_document(DocumentUpload {
-                filename,
-                content,
-                target_lang: target_lang.into(),
-                source_lang: None,
-                formality: None,
-            })
-            .await?;
-        let status = self.poll_document(&handle).await?;
-        self.download_document(&handle, output).await?;
-        Ok(status)
+        handle: &DocumentHandle,
+        file: &tokio::fs::File,
+    ) -> Result<(), Error> {
+        let url = self.url(&format!(
+            "/v2/document/{}/result",
+            segment(&handle.document_id)
+        ));
+        let body = DocumentKeyBody {
+            document_key: &handle.document_key,
+        };
+        let result = retry::receive(
+            self.sleeper.as_ref(),
+            &self.retry,
+            RetryClass::Full,
+            || self.http.post(url.as_str()).json(&body),
+            |resp| write_body(resp, file),
+        )
+        .await;
+        match result {
+            Err(Error::Api {
+                status: Some(503),
+                message,
+                ..
+            }) => Err(Error::DocumentNotReady { message }),
+            other => other,
+        }
     }
 
-    /// Poll status until the translation is done or errors, waiting between
-    /// polls. The interval honors `seconds_remaining`, clamped to
-    /// [`POLL_MIN_MS`]–[`POLL_MAX_MS`] (5 s default, 30 s cap); gives up once the
-    /// accumulated wait would exceed [`POLL_TIMEOUT_MS`] (5 minutes). The budget
-    /// is measured from the (injected) sleep durations, so it is deterministic in
-    /// tests rather than wall-clock-dependent.
-    async fn poll_document(&self, handle: &DocumentHandle) -> Result<DocumentStatus, Error> {
-        let mut waited_ms: u64 = 0;
+    async fn upload_document(
+        &self,
+        input: &Path,
+        options: &DocumentOptions,
+    ) -> Result<DocumentHandle, Error> {
+        options.check()?;
+        let content = read_input(input).await?;
+        let filename = match &options.filename {
+            Some(name) => name.clone(),
+            None => input
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        };
+        let fields = options.form_fields();
+        let content = bytes::Bytes::from(content);
+        let length = content.len() as u64;
+        let url = self.url("/v2/document");
+        let body = retry::send(
+            self.sleeper.as_ref(),
+            &self.retry,
+            RetryClass::Create,
+            || {
+                let mut form = reqwest::multipart::Form::new();
+                for (name, value) in &fields {
+                    form = form.text(name.clone(), value.clone());
+                }
+                let file = reqwest::multipart::Part::stream_with_length(
+                    reqwest::Body::wrap(retry::ProgressBody::new(content.clone())),
+                    length,
+                )
+                .file_name(filename.clone());
+                self.http
+                    .post(url.as_str())
+                    .multipart(form.part("file", file))
+            },
+        )
+        .await?;
+        parse(body)
+    }
+
+    async fn wait_until_document_done(
+        &self,
+        handle: &DocumentHandle,
+        timeout: Option<Duration>,
+    ) -> Result<DocumentStatus, Error> {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut status = self.translate_document_get_status(handle).await?;
         loop {
-            let status = self.document_status(handle).await?;
-            match status.status {
-                DocumentStatusCode::Done => return Ok(status),
-                DocumentStatusCode::Error => {
-                    let message = status
-                        .error_message
-                        .unwrap_or_else(|| "document translation failed".to_string());
-                    return Err(document_error(handle, message));
-                }
-                _ => {
-                    let wait_ms = status
-                        .seconds_remaining
-                        .map_or(POLL_MIN_MS, |s| s.saturating_mul(1000))
-                        .clamp(POLL_MIN_MS, POLL_MAX_MS);
-                    if waited_ms + wait_ms > POLL_TIMEOUT_MS {
-                        return Err(document_error(
-                            handle,
-                            "document translation did not finish within 300 seconds".to_string(),
-                        ));
-                    }
-                    self.sleeper.sleep(Duration::from_millis(wait_ms)).await;
-                    waited_ms += wait_ms;
-                }
+            if status.done() {
+                return Ok(status);
             }
+            if !status.ok() {
+                return Err(Error::Api {
+                    status: None,
+                    message: status
+                        .error_message
+                        .unwrap_or_else(|| "unknown error".to_string()),
+                    should_retry: false,
+                });
+            }
+            let mut wait = POLL_INTERVAL;
+            if let (Some(deadline), Some(timeout)) = (deadline, timeout) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(Error::Api {
+                        status: None,
+                        message: format!(
+                            "document translation not done within the timeout of {timeout:?}"
+                        ),
+                        should_retry: false,
+                    });
+                }
+                wait = wait.min(left);
+            }
+            self.sleeper.sleep(wait).await;
+            status = self.translate_document_get_status(handle).await?;
         }
     }
 
@@ -612,6 +684,20 @@ impl DeepLClient {
     }
 }
 
+/// Percent-encode an id for use as one URL path segment (RFC 3986): every
+/// byte except the unreserved characters, so a space is `%20`.
+fn segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for b in id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn parse<T: DeserializeOwned>(body: Body) -> Result<T, Error> {
     serde_json::from_slice(&body.bytes).map_err(|e| Error::parse(body.status, e))
 }
@@ -624,15 +710,75 @@ fn extend_extra<K: Into<String>>(
     extra.extend(params.into_iter().map(|(k, v)| (k.into(), v)));
 }
 
-fn document_error(handle: &DocumentHandle, message: String) -> Error {
-    Error::DocumentTranslation {
-        handle: Some(handle.clone()),
-        source: Box::new(Error::Api {
-            status: None,
-            message,
-            should_retry: false,
-        }),
+/// Removes a document output file the SDK created when dropped (on an error,
+/// or when the caller drops the future), unless [`keep`](Self::keep) ran.
+struct NewOutput {
+    path: Option<PathBuf>,
+}
+
+impl NewOutput {
+    /// Create the file, which must not exist yet. Bind the result as
+    /// `let (guard, file)`: locals drop in reverse order, so the file is
+    /// closed before the guard removes it.
+    async fn create(path: &Path) -> Result<(Self, tokio::fs::File), Error> {
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .await?;
+        let guard = NewOutput {
+            path: Some(path.to_path_buf()),
+        };
+        Ok((guard, file))
     }
+
+    fn keep(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for NewOutput {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Read a document input file; a missing file is an argument error.
+async fn read_input(input: &Path) -> Result<Vec<u8>, Error> {
+    tokio::fs::read(input).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => missing_input(input),
+        _ => Error::Io(e),
+    })
+}
+
+fn missing_input(input: &Path) -> Error {
+    Error::Argument(format!("input file does not exist: {}", input.display()))
+}
+
+/// Write a response body to `file` from its start, replacing what an earlier,
+/// cut-off attempt wrote.
+async fn write_body(
+    mut resp: reqwest::Response,
+    file: &tokio::fs::File,
+) -> Result<(), retry::ReadError> {
+    let mut out = file.try_clone().await?;
+    out.set_len(0).await?;
+    out.seek(std::io::SeekFrom::Start(0)).await?;
+    let streamed = async {
+        while let Some(chunk) = resp.chunk().await? {
+            out.write_all(&chunk).await?;
+            retry::mark_progress();
+        }
+        Ok::<(), retry::ReadError>(())
+    }
+    .await;
+    // Flush even after a failure, so no write is still running when the next
+    // attempt truncates the file.
+    let flushed = out.flush().await;
+    streamed?;
+    Ok(flushed?)
 }
 
 /// A pending text-translation request from
@@ -1121,19 +1267,353 @@ struct NameBody {
     name: String,
 }
 
-/// A document to translate, for [`DeepLClient::upload_document`].
-pub struct DocumentUpload {
-    /// The filename sent in the multipart `file` part (DeepL infers the format
-    /// from its extension).
-    pub filename: String,
-    /// The raw document bytes.
-    pub content: Vec<u8>,
-    /// The target language (e.g. `"DE"`).
-    pub target_lang: String,
-    /// Optional source language (otherwise auto-detected).
-    pub source_lang: Option<String>,
-    /// Optional formality.
-    pub formality: Option<Formality>,
+/// Options shared by [`TranslateDocument`] and [`TranslateDocumentUpload`].
+struct DocumentOptions {
+    target_lang: String,
+    source_lang: Option<String>,
+    formality: Option<Formality>,
+    glossary: Option<String>,
+    glossary_ids: Vec<String>,
+    style_rule: Option<String>,
+    style_profile: Option<String>,
+    translation_memory: Option<String>,
+    translation_memory_threshold: Option<u8>,
+    filename: Option<String>,
+    output_format: Option<String>,
+    enable_watermark: Option<bool>,
+    extra: Map<String, Value>,
+}
+
+impl DocumentOptions {
+    fn new(target_lang: String) -> Self {
+        DocumentOptions {
+            target_lang,
+            source_lang: None,
+            formality: None,
+            glossary: None,
+            glossary_ids: Vec::new(),
+            style_rule: None,
+            style_profile: None,
+            translation_memory: None,
+            translation_memory_threshold: None,
+            filename: None,
+            output_format: None,
+            enable_watermark: None,
+            extra: Map::new(),
+        }
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        let argument = |message: &str| Err(Error::Argument(message.to_string()));
+        if self.target_lang.is_empty() {
+            return argument("target_lang must not be empty");
+        }
+        if self.source_lang.as_deref() == Some("") {
+            return argument("source_lang must not be empty");
+        }
+        if self.glossary.is_some() && !self.glossary_ids.is_empty() {
+            return argument("glossary and glossary_ids cannot be used together");
+        }
+        if self.glossary_ids.len() > 5 {
+            return argument("glossary_ids supports at most 5 glossaries");
+        }
+        if (self.glossary.is_some() || !self.glossary_ids.is_empty()) && self.source_lang.is_none()
+        {
+            return argument("source_lang is required with glossary or glossary_ids");
+        }
+        if let Some(threshold) = self.translation_memory_threshold {
+            if self.translation_memory.is_none() {
+                return argument("translation_memory_threshold requires translation_memory");
+            }
+            if threshold > 100 {
+                return argument("translation_memory_threshold must be between 0 and 100");
+            }
+        }
+        Ok(())
+    }
+
+    /// The multipart text fields, `extra_body_parameters` merged last: a
+    /// `null` removes the field, other values replace it.
+    fn form_fields(&self) -> Vec<(String, String)> {
+        let mut fields = vec![("target_lang".to_string(), self.target_lang.clone())];
+        let mut add = |name: &str, value: Option<String>| {
+            if let Some(value) = value {
+                fields.push((name.to_string(), value));
+            }
+        };
+        add("source_lang", self.source_lang.clone());
+        add(
+            "formality",
+            self.formality.as_ref().map(|f| f.as_str().to_string()),
+        );
+        add("glossary_id", self.glossary.clone());
+        add(
+            "glossary_ids",
+            (!self.glossary_ids.is_empty()).then(|| self.glossary_ids.join(",")),
+        );
+        add("style_id", self.style_rule.clone());
+        add("style_profile_id", self.style_profile.clone());
+        add("translation_memory_id", self.translation_memory.clone());
+        add(
+            "translation_memory_threshold",
+            self.translation_memory_threshold.map(|t| t.to_string()),
+        );
+        add("output_format", self.output_format.clone());
+        add(
+            "enable_watermark",
+            self.enable_watermark.map(|w| w.to_string()),
+        );
+        for (name, value) in &self.extra {
+            fields.retain(|(n, _)| n != name);
+            if let Some(value) = form_value(value) {
+                fields.push((name.clone(), value));
+            }
+        }
+        fields
+    }
+}
+
+/// A JSON value as a form field: strings as given, lists comma-joined, `null`
+/// as no field.
+fn form_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Array(items) => Some(
+            items
+                .iter()
+                .map(|v| form_value(v).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        other => Some(other.to_string()),
+    }
+}
+
+/// The option setters of the document upload builders.
+macro_rules! document_option_setters {
+    () => {
+        /// Set the source language (otherwise DeepL auto-detects). Required
+        /// with [`glossary`](Self::glossary) or
+        /// [`glossary_ids`](Self::glossary_ids).
+        pub fn source_lang(mut self, lang: impl Into<String>) -> Self {
+            self.options.source_lang = Some(lang.into());
+            self
+        }
+
+        /// Set the target-language formality.
+        pub fn formality(mut self, formality: impl Into<Formality>) -> Self {
+            self.options.formality = Some(formality.into());
+            self
+        }
+
+        /// Use a glossary, by ID or as a [`Glossary`]. Requires
+        /// [`source_lang`](Self::source_lang). Cannot be combined with
+        /// [`glossary_ids`](Self::glossary_ids).
+        pub fn glossary(mut self, glossary: impl Into<MultilingualGlossaryRef>) -> Self {
+            self.options.glossary = Some(glossary.into().0);
+            self
+        }
+
+        /// Use up to five glossaries, by ID or as [`Glossary`] values. Requires
+        /// [`source_lang`](Self::source_lang). Cannot be combined with
+        /// [`glossary`](Self::glossary).
+        pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
+            mut self,
+            glossaries: impl IntoIterator<Item = G>,
+        ) -> Self {
+            self.options.glossary_ids = glossaries.into_iter().map(|g| g.into().0).collect();
+            self
+        }
+
+        /// Apply a style rule list, by ID or as a [`StyleRule`].
+        pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
+            self.options.style_rule = Some(style_rule.into().0);
+            self
+        }
+
+        /// Apply a style profile, by ID.
+        pub fn style_profile(mut self, style_profile: impl Into<StyleProfileRef>) -> Self {
+            self.options.style_profile = Some(style_profile.into().0);
+            self
+        }
+
+        /// Use a translation memory, by ID or as a [`TranslationMemory`].
+        pub fn translation_memory(
+            mut self,
+            translation_memory: impl Into<TranslationMemoryRef>,
+        ) -> Self {
+            self.options.translation_memory = Some(translation_memory.into().0);
+            self
+        }
+
+        /// Minimum match percentage (0–100) for a translation-memory segment
+        /// to apply. Requires [`translation_memory`](Self::translation_memory).
+        pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
+            self.options.translation_memory_threshold = Some(threshold);
+            self
+        }
+
+        /// The file name sent with the upload; DeepL reads the format from its
+        /// extension. Default: the input path's file name.
+        pub fn filename(mut self, filename: impl Into<String>) -> Self {
+            self.options.filename = Some(filename.into());
+            self
+        }
+
+        /// The file extension of the output format, e.g. `docx`.
+        pub fn output_format(mut self, format: impl Into<String>) -> Self {
+            self.options.output_format = Some(format.into());
+            self
+        }
+
+        /// Add a watermark to the translated document.
+        pub fn enable_watermark(mut self, enable: bool) -> Self {
+            self.options.enable_watermark = Some(enable);
+            self
+        }
+
+        /// Extra multipart fields, added last; a field the SDK also sets is
+        /// replaced, and a `null` value removes it. Strings are sent as given,
+        /// lists comma-joined, other values as JSON.
+        pub fn extra_body_parameters<K: Into<String>>(
+            mut self,
+            params: impl IntoIterator<Item = (K, Value)>,
+        ) -> Self {
+            extend_extra(&mut self.options.extra, params);
+            self
+        }
+    };
+}
+
+/// A pending document translation from [`DeepLClient::translate_document`]:
+/// upload, wait until done, download. Add options with the chainable setters,
+/// then call [`send`](TranslateDocument::send).
+#[must_use = "a document is only translated when you call .send().await"]
+pub struct TranslateDocument<'a> {
+    client: &'a DeepLClient,
+    input: PathBuf,
+    output: PathBuf,
+    options: DocumentOptions,
+    timeout: Option<Duration>,
+}
+
+impl TranslateDocument<'_> {
+    document_option_setters!();
+
+    /// Limit the wait between upload and download. Default: no limit. Zero
+    /// checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Translate the document and return its final [`DocumentStatus`].
+    ///
+    /// Returns [`Error::Argument`] if `input` does not exist. Every other
+    /// failure is an [`Error::DocumentTranslation`] wrapping the cause: an
+    /// `output` that exists or cannot be created (before any request), the
+    /// argument errors of
+    /// [`TranslateDocumentUpload::send`], and any failure of the upload, the
+    /// wait or the download. Once the document is uploaded, the error carries
+    /// its [`DocumentHandle`], so the translation can be resumed with
+    /// [`DeepLClient::translate_document_wait_until_done`] and
+    /// [`DeepLClient::translate_document_download`]. The output file is
+    /// removed on failure.
+    pub async fn send(self) -> Result<DocumentStatus, Error> {
+        if !tokio::fs::try_exists(&self.input).await.unwrap_or(true) {
+            return Err(missing_input(&self.input));
+        }
+        let wrap = |handle: Option<&DocumentHandle>, source: Error| Error::DocumentTranslation {
+            handle: handle.cloned(),
+            source: Box::new(source),
+        };
+        let (output, file) = NewOutput::create(&self.output)
+            .await
+            .map_err(|e| wrap(None, e))?;
+        let mut handle = None;
+        let result = async {
+            let uploaded = self
+                .client
+                .upload_document(&self.input, &self.options)
+                .await?;
+            let handle = handle.insert(uploaded);
+            let status = self
+                .client
+                .wait_until_document_done(handle, self.timeout)
+                .await?;
+            self.client.download_into(handle, &file).await?;
+            Ok(status)
+        }
+        .await;
+        match result {
+            Ok(status) => {
+                output.keep();
+                Ok(status)
+            }
+            Err(e) => Err(wrap(handle.as_ref(), e)),
+        }
+    }
+}
+
+/// A pending document upload from [`DeepLClient::translate_document_upload`].
+/// Add options with the chainable setters, then call
+/// [`send`](TranslateDocumentUpload::send).
+#[must_use = "a document is only uploaded when you call .send().await"]
+pub struct TranslateDocumentUpload<'a> {
+    client: &'a DeepLClient,
+    input: PathBuf,
+    options: DocumentOptions,
+}
+
+impl TranslateDocumentUpload<'_> {
+    document_option_setters!();
+
+    /// Upload the document and return its [`DocumentHandle`].
+    ///
+    /// Retried only on HTTP 429 and on failures before the upload was sent, as
+    /// the API bills an accepted upload.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if `input` does
+    /// not exist, `target_lang` or `source_lang` is empty, both `glossary` and
+    /// `glossary_ids` are set or `glossary_ids` has more than five entries,
+    /// `glossary` or `glossary_ids` is set without `source_lang`, or
+    /// `translation_memory_threshold` is set without `translation_memory` or
+    /// is above 100. Returns [`Error::Io`] if `input` cannot be read.
+    pub async fn send(self) -> Result<DocumentHandle, Error> {
+        self.client
+            .upload_document(&self.input, &self.options)
+            .await
+    }
+}
+
+/// A pending wait from [`DeepLClient::translate_document_wait_until_done`].
+#[must_use = "nothing is waited for until you call .send().await"]
+pub struct TranslateDocumentWaitUntilDone<'a> {
+    client: &'a DeepLClient,
+    handle: &'a DocumentHandle,
+    timeout: Option<Duration>,
+}
+
+impl TranslateDocumentWaitUntilDone<'_> {
+    /// Limit the wait. Default: no limit. Zero checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Check the status every 5 s until the translation is done, and return
+    /// the final [`DocumentStatus`]. A status this crate does not know keeps
+    /// the wait going.
+    ///
+    /// Returns [`Error::Api`] with the API's error message if the translation
+    /// fails, and [`Error::Api`] if the timeout expires first. The last wait
+    /// is cut so the call never runs past the timeout.
+    pub async fn send(self) -> Result<DocumentStatus, Error> {
+        self.client
+            .wait_until_document_done(self.handle, self.timeout)
+            .await
+    }
 }
 
 /// Body of the status and result endpoints: just the document key.

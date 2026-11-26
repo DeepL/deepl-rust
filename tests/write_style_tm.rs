@@ -598,3 +598,28 @@ async fn list_translation_memories_decodes() {
     assert_eq!(tms[0].target_languages, vec!["de", "fr"]);
     assert_eq!(tms[0].segment_count, 1024);
 }
+
+#[tokio::test]
+async fn style_rule_and_instruction_ids_are_percent_encoded_in_paths() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
+
+    client
+        .delete_custom_instruction("s/1? x", "i/2? y")
+        .await
+        .unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(
+        reqs[0].url.path(),
+        "/v3/style_rules/s%2F1%3F%20x/custom_instructions/i%2F2%3F%20y"
+    );
+}

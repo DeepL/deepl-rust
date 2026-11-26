@@ -444,17 +444,35 @@ open_enum! {
 /// A document-status response from `POST /v2/document/{id}`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DocumentStatus {
+    /// The ID of the document.
+    pub document_id: String,
     /// The current lifecycle state.
     pub status: DocumentStatusCode,
     /// Estimated seconds until completion, when translating.
     #[serde(default)]
-    pub seconds_remaining: Option<u64>,
+    pub seconds_remaining: Option<u32>,
     /// Characters billed, present once done.
     #[serde(default)]
     pub billed_characters: Option<u64>,
     /// The failure reason, present when `status` is [`DocumentStatusCode::Error`].
     #[serde(default)]
     pub error_message: Option<String>,
+}
+
+impl DocumentStatus {
+    /// Whether the translation has not failed: true unless the status is
+    /// [`DocumentStatusCode::Error`], so also while queued or translating.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        self.status != DocumentStatusCode::Error
+    }
+
+    /// Whether the translation succeeded: the status is
+    /// [`DocumentStatusCode::Done`].
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.status == DocumentStatusCode::Done
+    }
 }
 
 /// Consumption against a single usage limit (characters or documents).
