@@ -1,19 +1,21 @@
+use std::error::Error as StdError;
 use std::future::Future;
+use std::io;
 use std::pin::Pin;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
-use crate::error::{map_status, Error};
+use crate::error::{from_response, Error};
 
-/// Injectable sleep, so retry/backoff timing is deterministic in tests.
+/// Injectable sleep, so retry and polling waits are deterministic in tests.
 ///
-/// Production uses [`TokioSleeper`] (real `tokio::time::sleep`); tests inject a
-/// recorder to assert attempt count and honored delays without waiting.
+/// Production uses [`TokioSleeper`] (`tokio::time::sleep`); tests inject a
+/// recorder to assert the waits without waiting.
 pub trait Sleeper: Send + Sync {
     /// Sleep for `dur`.
     fn sleep(&self, dur: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
 }
 
-/// [`Sleeper`] backed by `tokio::time::sleep`. The default for [`crate::DeepL`].
+/// [`Sleeper`] backed by `tokio::time::sleep`. The default for [`crate::DeepLClient`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TokioSleeper;
 
@@ -23,107 +25,271 @@ impl Sleeper for TokioSleeper {
     }
 }
 
-/// Retry policy. Canonical values are shared across the DeepL SDKs and live in
-/// the contract-test fixtures' manifest.
-#[derive(Debug, Clone)]
-pub(crate) struct RetryPolicy {
-    pub base_ms: u64,
-    pub multiplier: f64,
-    pub max_attempts: u32,
-    /// Ceiling on a *single* backoff delay (not a total elapsed budget).
-    pub per_delay_cap_ms: u64,
+const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(120);
+const BACKOFF_MULTIPLIER: f64 = 1.6;
+const BACKOFF_JITTER: f64 = 0.23;
+
+/// Exponential backoff: the first wait is 1 s without jitter, each next one
+/// `min(previous × 1.6, 120 s)` with ±23 % jitter.
+#[derive(Debug)]
+pub(crate) struct Backoff {
+    base: Duration,
+    retries: u32,
 }
 
-impl Default for RetryPolicy {
-    fn default() -> Self {
+impl Backoff {
+    pub(crate) fn new() -> Self {
         Self {
-            base_ms: 500,
-            multiplier: 2.0,
-            max_attempts: 5,
-            per_delay_cap_ms: 30_000,
+            base: BACKOFF_INITIAL,
+            retries: 0,
         }
     }
-}
 
-/// Retry only on rate-limit and server errors; 403/456 and other 4xx are
-/// terminal.
-fn is_retryable(status: u16) -> bool {
-    status == 429 || (500..=599).contains(&status)
-}
-
-/// Full-jitter exponential backoff: `rand(0, min(cap, base·mult^attempt))`.
-/// A present `Retry-After` takes precedence (capped at `per_delay_cap_ms`).
-fn compute_delay(p: &RetryPolicy, attempt: u32, retry_after: Option<Duration>) -> Duration {
-    let cap = Duration::from_millis(p.per_delay_cap_ms);
-    if let Some(ra) = retry_after {
-        return ra.min(cap);
+    /// The next wait; `unit` is a random value in `[0, 1)`.
+    pub(crate) fn next_wait(&mut self, unit: f64) -> Duration {
+        let wait = if self.retries == 0 {
+            self.base
+        } else {
+            self.base = self.base.mul_f64(BACKOFF_MULTIPLIER).min(BACKOFF_MAX);
+            self.base.mul_f64(1.0 + BACKOFF_JITTER * (2.0 * unit - 1.0))
+        };
+        self.retries += 1;
+        wait
     }
-    let exp = p.base_ms as f64 * p.multiplier.powi(attempt as i32);
-    let exp_ms = exp.min(p.per_delay_cap_ms as f64) as u64;
-    Duration::from_millis(fastrand::u64(0..=exp_ms))
 }
 
-/// Parse a `Retry-After` value (delay-seconds or HTTP-date) relative to `now`.
-/// Pure + clock-injected so the date path is deterministically testable.
-pub(crate) fn retry_after_from(raw: &str, now: SystemTime) -> Option<Duration> {
-    let raw = raw.trim();
-    if let Ok(secs) = raw.parse::<u64>() {
-        return Some(Duration::from_secs(secs));
+/// Which failures a call may retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RetryClass {
+    /// Reads, updates, deletes and text calls: 429, 5xx and transient network
+    /// failures.
+    Full,
+    /// Calls that create a resource: only 429 and failures before the request
+    /// was written.
+    Create,
+}
+
+/// How a network failure relates to the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    /// Before the first request byte was written; transient.
+    Unsent,
+    /// After the request was written (reset, read timeout).
+    Sent,
+    /// The response body was cut off mid-read.
+    BodyCutOff,
+    /// Never retried: TLS, a proxy's error answer, or an invalid request.
+    Fatal,
+}
+
+/// Classify a reqwest failure by the phase it happened in, walking the source
+/// chain rather than matching error text.
+fn classify(e: &reqwest::Error) -> Failure {
+    if e.is_connect() {
+        if e.is_timeout() {
+            return Failure::Unsent;
+        }
+        // TLS failures surface as `InvalidData` I/O errors (rustls) or carry no
+        // I/O error at all (native-tls). A proxy's non-2xx answer to CONNECT
+        // carries no I/O error either.
+        let kinds = io_kinds(e);
+        if kinds.is_empty() || kinds.contains(&io::ErrorKind::InvalidData) {
+            return Failure::Fatal;
+        }
+        return Failure::Unsent;
     }
-    let when = httpdate::parse_http_date(raw).ok()?;
-    when.duration_since(now).ok()
+    if e.is_body() || e.is_decode() {
+        return Failure::BodyCutOff;
+    }
+    if e.is_timeout() || e.is_request() {
+        return Failure::Sent;
+    }
+    Failure::Fatal
 }
 
-fn parse_retry_after(resp: &reqwest::Response) -> Option<Duration> {
-    let raw = resp
-        .headers()
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?;
-    retry_after_from(raw, SystemTime::now())
+/// The kinds of every I/O error below `e`, including I/O errors wrapped in
+/// other I/O errors (`io::Error::source` skips those).
+fn io_kinds(e: &(dyn StdError + 'static)) -> Vec<io::ErrorKind> {
+    let mut kinds = Vec::new();
+    if let Some(source) = e.source() {
+        collect_io_kinds(source, &mut kinds);
+    }
+    kinds
 }
 
-/// Run `attempt` with retry on 429/5xx/network per `policy`, sleeping via
-/// `sleeper`. Returns the first successful response or the terminal error.
-///
-/// Note: callers performing a **non-idempotent** request (e.g. document upload,
-/// which is billed on acceptance) must NOT route it through this — a retried
-/// upload can double-bill.
-pub(crate) async fn execute_with_retry<F, Fut>(
+fn collect_io_kinds(err: &(dyn StdError + 'static), kinds: &mut Vec<io::ErrorKind>) {
+    if let Some(io) = err.downcast_ref::<io::Error>() {
+        kinds.push(io.kind());
+        if let Some(inner) = io.get_ref() {
+            collect_io_kinds(inner, kinds);
+            return;
+        }
+    }
+    if let Some(source) = err.source() {
+        collect_io_kinds(source, kinds);
+    }
+}
+
+/// The message of a network failure: the whole source chain, without the URL.
+fn chain_message(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    let mut message = e.to_string();
+    let mut source = StdError::source(&e);
+    while let Some(err) = source {
+        message.push_str(": ");
+        message.push_str(&err.to_string());
+        source = err.source();
+    }
+    message
+}
+
+/// Settings shared by every request of a client.
+#[derive(Debug, Clone)]
+pub(crate) struct RetrySettings {
+    pub max_retries: u32,
+    pub timeout: Duration,
+}
+
+/// A successful response with its body read in full.
+pub(crate) struct Body {
+    pub status: u16,
+    pub bytes: Vec<u8>,
+}
+
+enum Outcome<T> {
+    Done(T),
+    Status(u16, Vec<u8>),
+    Network(reqwest::Error),
+    TimedOut,
+}
+
+/// Send the request built by `build` until it succeeds or a failure is final.
+/// With `read_body`, the response body is read inside the attempt, so a body
+/// cut off mid-read is retried like a reset.
+pub(crate) async fn send<F>(
     sleeper: &dyn Sleeper,
-    policy: &RetryPolicy,
-    mut attempt: F,
+    settings: &RetrySettings,
+    class: RetryClass,
+    build: F,
+) -> Result<Body, Error>
+where
+    F: Fn() -> reqwest::RequestBuilder,
+{
+    run(sleeper, settings, class, &build, |resp| {
+        let status = resp.status().as_u16();
+        async move {
+            let bytes = resp.bytes().await?;
+            Ok(Body {
+                status,
+                bytes: bytes.to_vec(),
+            })
+        }
+    })
+    .await
+}
+
+/// Like [`send`], but hands back the response for streaming instead of reading
+/// its body.
+pub(crate) async fn send_streaming<F>(
+    sleeper: &dyn Sleeper,
+    settings: &RetrySettings,
+    class: RetryClass,
+    build: F,
 ) -> Result<reqwest::Response, Error>
 where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<reqwest::Response, reqwest::Error>>,
+    F: Fn() -> reqwest::RequestBuilder,
 {
-    let mut tries = 0u32;
+    run(
+        sleeper,
+        settings,
+        class,
+        &build,
+        |resp| async move { Ok(resp) },
+    )
+    .await
+}
+
+async fn run<F, R, Fut, T>(
+    sleeper: &dyn Sleeper,
+    settings: &RetrySettings,
+    class: RetryClass,
+    build: &F,
+    read: R,
+) -> Result<T, Error>
+where
+    F: Fn() -> reqwest::RequestBuilder,
+    R: Fn(reqwest::Response) -> Fut,
+    Fut: Future<Output = Result<T, reqwest::Error>>,
+{
+    let mut backoff = Backoff::new();
+    let mut retries = 0u32;
     loop {
-        match attempt().await {
-            Ok(resp) => {
-                let status = resp.status();
-                if status.is_success() {
-                    return Ok(resp);
+        let wait = backoff.next_wait(fastrand::f64());
+        let deadline = Instant::now() + wait;
+        // The attempt may run until the backoff deadline if that is later.
+        let attempt_timeout = settings.timeout.max(wait);
+        let attempt = async {
+            match build().send().await {
+                Ok(resp) if resp.status().is_success() => match read(resp).await {
+                    Ok(v) => Outcome::Done(v),
+                    Err(e) => Outcome::Network(e),
+                },
+                Ok(resp) => {
+                    let status = resp.status().as_u16();
+                    let body = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+                    Outcome::Status(status, body)
                 }
-                let code = status.as_u16();
-                tries += 1;
-                if !is_retryable(code) || tries >= policy.max_attempts {
-                    let body = resp.text().await.unwrap_or_default();
-                    return Err(map_status(code, body));
-                }
-                let delay = compute_delay(policy, tries - 1, parse_retry_after(&resp));
-                sleeper.sleep(delay).await;
+                Err(e) => Outcome::Network(e),
             }
-            Err(e) => {
-                tries += 1;
-                if tries >= policy.max_attempts {
-                    return Err(Error::network(e));
-                }
-                let delay = compute_delay(policy, tries - 1, None);
-                sleeper.sleep(delay).await;
+        };
+        let outcome = tokio::time::timeout(attempt_timeout, attempt)
+            .await
+            .unwrap_or(Outcome::TimedOut);
+
+        let (error, retry) = match outcome {
+            Outcome::Done(v) => return Ok(v),
+            Outcome::Status(status, body) => {
+                let retry = status == 429 || (class == RetryClass::Full && status >= 500);
+                (from_response(status, &body), retry)
             }
+            Outcome::Network(e) => {
+                let failure = classify(&e);
+                let retry = match failure {
+                    Failure::Unsent => true,
+                    Failure::Sent | Failure::BodyCutOff => class == RetryClass::Full,
+                    Failure::Fatal => false,
+                };
+                let should_retry = retry || failure == Failure::BodyCutOff;
+                (
+                    Error::Connection {
+                        message: chain_message(e),
+                        should_retry,
+                    },
+                    retry,
+                )
+            }
+            Outcome::TimedOut => {
+                let retry = class == RetryClass::Full;
+                (
+                    Error::Connection {
+                        message: format!(
+                            "request timed out after {} ms",
+                            attempt_timeout.as_millis()
+                        ),
+                        should_retry: retry,
+                    },
+                    retry,
+                )
+            }
+        };
+        if !retry || retries >= settings.max_retries {
+            return Err(error);
         }
+        retries += 1;
+        sleeper
+            .sleep(deadline.saturating_duration_since(Instant::now()))
+            .await;
     }
 }
 
@@ -132,56 +298,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retry_after_overrides_backoff_and_is_capped() {
-        let p = RetryPolicy::default();
-        assert_eq!(
-            compute_delay(&p, 0, Some(Duration::from_secs(5))),
-            Duration::from_secs(5)
-        );
-        assert_eq!(
-            compute_delay(&p, 0, Some(Duration::from_secs(120))),
-            Duration::from_millis(p.per_delay_cap_ms)
-        );
+    fn first_wait_is_one_second_without_jitter() {
+        let mut b = Backoff::new();
+        assert_eq!(b.next_wait(0.0), Duration::from_secs(1));
     }
 
     #[test]
-    fn full_jitter_bounds_and_clamp() {
-        let p = RetryPolicy::default();
-        let (mut lo, mut hi) = (u64::MAX, 0u64);
-        for _ in 0..2000 {
-            let d = compute_delay(&p, 0, None);
-            assert!(d <= Duration::from_millis(500));
-            let ms = d.as_millis() as u64;
-            lo = lo.min(ms);
-            hi = hi.max(ms);
+    fn waits_grow_by_1_6_with_23_percent_jitter() {
+        let mut lo = Backoff::new();
+        let mut mid = Backoff::new();
+        let mut hi = Backoff::new();
+        lo.next_wait(0.0);
+        mid.next_wait(0.5);
+        hi.next_wait(1.0);
+        assert_eq!(mid.next_wait(0.5), Duration::from_millis(1600));
+        assert_eq!(lo.next_wait(0.0), Duration::from_millis(1600).mul_f64(0.77));
+        assert_eq!(hi.next_wait(1.0), Duration::from_millis(1600).mul_f64(1.23));
+        assert_eq!(mid.next_wait(0.5), Duration::from_millis(2560));
+    }
+
+    #[test]
+    fn base_is_capped_at_120_seconds() {
+        let mut b = Backoff::new();
+        let mut last = Duration::ZERO;
+        for _ in 0..20 {
+            last = b.next_wait(0.5);
         }
-        assert!(lo < hi, "full jitter should vary across draws");
-        // attempt 6: 500·2^6 = 32000 -> clamped to per_delay_cap_ms
-        assert!(compute_delay(&p, 6, None) <= Duration::from_millis(30_000));
-    }
-
-    #[test]
-    fn terminal_statuses_are_not_retryable() {
-        assert!(is_retryable(429));
-        assert!(is_retryable(503));
-        assert!(!is_retryable(403));
-        assert!(!is_retryable(456));
-        assert!(!is_retryable(400));
-    }
-
-    #[test]
-    fn parses_retry_after_seconds_and_date() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        assert_eq!(retry_after_from("5", now), Some(Duration::from_secs(5)));
-        assert_eq!(retry_after_from("  7 ", now), Some(Duration::from_secs(7)));
-        assert_eq!(
-            retry_after_from("-5", now),
-            None,
-            "negative seconds rejected"
-        );
-
-        let date = httpdate::fmt_http_date(now + Duration::from_secs(60));
-        let d = retry_after_from(&date, now).expect("HTTP-date parses");
-        assert!(d >= Duration::from_secs(59) && d <= Duration::from_secs(60));
+        assert_eq!(last, Duration::from_secs(120));
+        assert_eq!(b.next_wait(1.0), Duration::from_secs(120).mul_f64(1.23));
     }
 }

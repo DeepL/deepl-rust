@@ -1,6 +1,6 @@
 //! Contract tests for write/rephrase, style rule lists, and the translation-
 //! memory listing — each exercised over the real HTTP path against wiremock,
-//! driven by the shared fixtures. A mock matches a fixture's exact
+//! driven by request/response pairs from the API reference. A mock matches a fixture's exact
 //! method/path/query/body, so a test passes only if the SDK serializes the
 //! documented request precisely and decodes the typed response.
 
@@ -9,15 +9,301 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepL, NewCustomInstruction, Sleeper, Tone, WritingStyle};
+use deepl::{DeepLClient, NewCustomInstruction, Sleeper, Tone, WritingStyle};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const INDEX: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/index.json"));
-
+/// Request/response pairs taken from the API reference examples.
 fn fixtures() -> Value {
-    serde_json::from_str(INDEX).expect("fixtures/index.json parses")
+    serde_json::json!({
+        "fixtures": [
+            {
+                "name": "custom_instruction_add",
+                "kind": "json",
+                "request": {
+                    "method": "POST",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e/custom_instructions",
+                    "body": {
+                        "label": "Tone",
+                        "prompt": "Use a warm, professional tone."
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                        "name": "My Style",
+                        "language": "en",
+                        "version": 4,
+                        "creation_time": "2025-04-02T13:31:45.405Z",
+                        "updated_time": "2025-10-14T10:17:34.129Z",
+                        "configured_rules": {
+                            "spelling-and-grammar-v2": {}
+                        },
+                        "custom_instructions": [
+                            {
+                                "id": "11111111-2222-3333-4444-555555555555",
+                                "label": "Tone",
+                                "prompt": "Use a warm, professional tone."
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "name": "custom_instruction_delete",
+                "kind": "json",
+                "request": {
+                    "method": "DELETE",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e/custom_instructions/11111111-2222-3333-4444-555555555555"
+                },
+                "response": {
+                    "status": 204
+                }
+            },
+            {
+                "name": "custom_instruction_get",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e/custom_instructions/11111111-2222-3333-4444-555555555555"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "id": "11111111-2222-3333-4444-555555555555",
+                        "label": "Tone",
+                        "prompt": "Use a warm, professional tone.",
+                        "source_language": "en"
+                    }
+                }
+            },
+            {
+                "name": "custom_instruction_replace",
+                "kind": "json",
+                "request": {
+                    "method": "PUT",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e/custom_instructions/11111111-2222-3333-4444-555555555555",
+                    "body": {
+                        "label": "Tone",
+                        "prompt": "Use a confident, concise tone.",
+                        "source_language": "en"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "id": "11111111-2222-3333-4444-555555555555",
+                        "label": "Tone",
+                        "prompt": "Use a confident, concise tone.",
+                        "source_language": "en"
+                    }
+                }
+            },
+            {
+                "name": "style_rule_create",
+                "kind": "json",
+                "request": {
+                    "method": "POST",
+                    "path": "/v3/style_rules",
+                    "body": {
+                        "name": "My Style",
+                        "language": "en",
+                        "configured_rules": {
+                            "spelling-and-grammar-v2": {}
+                        }
+                    }
+                },
+                "response": {
+                    "status": 201,
+                    "body": {
+                        "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                        "name": "My Style",
+                        "language": "en",
+                        "version": 1,
+                        "creation_time": "2025-04-02T13:31:45.405Z",
+                        "updated_time": "2025-04-02T13:31:45.405Z",
+                        "configured_rules": {
+                            "spelling-and-grammar-v2": {}
+                        },
+                        "custom_instructions": []
+                    }
+                }
+            },
+            {
+                "name": "style_rule_delete",
+                "kind": "json",
+                "request": {
+                    "method": "DELETE",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e"
+                },
+                "response": {
+                    "status": 204
+                }
+            },
+            {
+                "name": "style_rule_get",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                        "name": "My Style",
+                        "language": "en",
+                        "version": 17,
+                        "creation_time": "2025-04-02T13:31:45.405Z",
+                        "updated_time": "2025-10-14T10:17:34.129Z",
+                        "configured_rules": {
+                            "dates-and-times-v2": {
+                                "time-format": "use-12-hour-clock-and-uppercase-am-or-pm-without-periods"
+                            },
+                            "spelling-and-grammar-v2": {}
+                        },
+                        "custom_instructions": []
+                    }
+                }
+            },
+            {
+                "name": "style_rule_list",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/style_rules"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "style_rules": [
+                            {
+                                "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                                "name": "My Style",
+                                "language": "en",
+                                "version": 1,
+                                "creation_time": "2025-04-02T13:31:45.405Z",
+                                "updated_time": "2025-04-02T13:31:45.405Z"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "name": "style_rule_rename",
+                "kind": "json",
+                "request": {
+                    "method": "PATCH",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e",
+                    "body": {
+                        "name": "Renamed Style"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                        "name": "Renamed Style",
+                        "language": "en",
+                        "version": 2,
+                        "creation_time": "2025-04-02T13:31:45.405Z",
+                        "updated_time": "2025-10-14T10:17:34.129Z",
+                        "configured_rules": {
+                            "spelling-and-grammar-v2": {}
+                        },
+                        "custom_instructions": []
+                    }
+                }
+            },
+            {
+                "name": "style_rule_replace_configured",
+                "kind": "json",
+                "request": {
+                    "method": "PUT",
+                    "path": "/v3/style_rules/0c15f568-3e1c-446b-8281-e75d9855698e/configured_rules",
+                    "body": {
+                        "configured_rules": {
+                            "punctuation-v2": {
+                                "quotation-mark-and-apostrophe": "use-curly-quotation-marks-and-apostrophes"
+                            }
+                        }
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "style_id": "0c15f568-3e1c-446b-8281-e75d9855698e",
+                        "name": "My Style",
+                        "language": "en",
+                        "version": 3,
+                        "creation_time": "2025-04-02T13:31:45.405Z",
+                        "updated_time": "2025-10-14T10:17:34.129Z",
+                        "configured_rules": {
+                            "punctuation-v2": {
+                                "quotation-mark-and-apostrophe": "use-curly-quotation-marks-and-apostrophes"
+                            }
+                        },
+                        "custom_instructions": []
+                    }
+                }
+            },
+            {
+                "name": "translation_memories_list",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/translation_memories"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "translation_memories": [
+                            {
+                                "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994",
+                                "name": "My TM",
+                                "source_language": "en",
+                                "target_languages": [
+                                    "de",
+                                    "fr"
+                                ],
+                                "segment_count": 1024
+                            }
+                        ],
+                        "total_count": 1
+                    }
+                }
+            },
+            {
+                "name": "write_rephrase",
+                "kind": "json",
+                "request": {
+                    "method": "POST",
+                    "path": "/v2/write/rephrase",
+                    "body": {
+                        "text": [
+                            "How are you?"
+                        ],
+                        "target_lang": "EN-US",
+                        "writing_style": "business"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "improvements": [
+                            {
+                                "detected_source_language": "EN",
+                                "target_language": "EN-US",
+                                "text": "How are you doing today?"
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    })
 }
 
 fn fixture(idx: &Value, name: &str) -> Value {
@@ -41,7 +327,7 @@ impl Sleeper for NoSleep {
 /// Mount a mock matching a fixture's exact request (method, path, query, and —
 /// when present — JSON body) and replying with its status + optional body, then
 /// build a client pointed at it.
-async fn seed(fx: &Value) -> (MockServer, DeepL) {
+async fn seed(fx: &Value) -> (MockServer, DeepLClient) {
     let server = MockServer::start().await;
     let req = &fx["request"];
     let resp = &fx["response"];
@@ -67,7 +353,7 @@ async fn seed(fx: &Value) -> (MockServer, DeepL) {
     }
     m.respond_with(tmpl).mount(&server).await;
 
-    let client = DeepL::builder("k:fx")
+    let client = DeepLClient::builder("k:fx")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
         .build()

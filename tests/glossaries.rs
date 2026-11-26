@@ -1,5 +1,5 @@
 //! Multilingual (v3) glossary contract tests: each CRUD + entries call exercised
-//! over the real HTTP path against wiremock, driven by the shared fixtures. A
+//! over the real HTTP path against wiremock, driven by request/response pairs from the API reference. A
 //! mock matches a fixture's exact method/path/query/body, so a test passes only
 //! if the SDK serializes the documented request precisely and decodes the typed
 //! response.
@@ -9,15 +9,200 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepL, EntriesFormat, GlossaryDictionary, Sleeper};
+use deepl::{DeepLClient, EntriesFormat, GlossaryDictionary, Sleeper};
 use serde_json::Value;
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const INDEX: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/index.json"));
-
+/// Request/response pairs taken from the API reference examples.
 fn fixtures() -> Value {
-    serde_json::from_str(INDEX).expect("fixtures/index.json parses")
+    serde_json::json!({
+        "fixtures": [
+            {
+                "name": "glossary_create",
+                "kind": "json",
+                "request": {
+                    "method": "POST",
+                    "path": "/v3/glossaries",
+                    "body": {
+                        "name": "My Glossary",
+                        "dictionaries": [
+                            {
+                                "source_lang": "en",
+                                "target_lang": "de",
+                                "entries": "Hello\tGuten Tag",
+                                "entries_format": "tsv"
+                            }
+                        ]
+                    }
+                },
+                "response": {
+                    "status": 201,
+                    "body": {
+                        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+                        "name": "My Glossary",
+                        "dictionaries": [
+                            {
+                                "source_lang": "en",
+                                "target_lang": "de",
+                                "entry_count": 1
+                            }
+                        ],
+                        "creation_time": "2021-08-03T14:16:18.329Z"
+                    }
+                }
+            },
+            {
+                "name": "glossary_delete",
+                "kind": "json",
+                "request": {
+                    "method": "DELETE",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7"
+                },
+                "response": {
+                    "status": 204
+                }
+            },
+            {
+                "name": "glossary_delete_dictionary",
+                "kind": "json",
+                "request": {
+                    "method": "DELETE",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7/dictionaries",
+                    "query": {
+                        "source_lang": "en",
+                        "target_lang": "de"
+                    }
+                },
+                "response": {
+                    "status": 204
+                }
+            },
+            {
+                "name": "glossary_get",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+                        "name": "My Glossary",
+                        "dictionaries": [
+                            {
+                                "source_lang": "en",
+                                "target_lang": "de",
+                                "entry_count": 1
+                            }
+                        ],
+                        "creation_time": "2021-08-03T14:16:18.329Z"
+                    }
+                }
+            },
+            {
+                "name": "glossary_get_entries",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7/entries",
+                    "query": {
+                        "source_lang": "en",
+                        "target_lang": "de"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "dictionaries": [
+                            {
+                                "source_lang": "en",
+                                "target_lang": "de",
+                                "entries": "Hello\tGuten Tag",
+                                "entries_format": "tsv"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "name": "glossary_list",
+                "kind": "json",
+                "request": {
+                    "method": "GET",
+                    "path": "/v3/glossaries"
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "glossaries": [
+                            {
+                                "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+                                "name": "My Glossary",
+                                "dictionaries": [
+                                    {
+                                        "source_lang": "en",
+                                        "target_lang": "de",
+                                        "entry_count": 1
+                                    }
+                                ],
+                                "creation_time": "2021-08-03T14:16:18.329Z"
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "name": "glossary_rename",
+                "kind": "json",
+                "request": {
+                    "method": "PATCH",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+                    "body": {
+                        "name": "Renamed Glossary"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+                        "name": "Renamed Glossary",
+                        "dictionaries": [
+                            {
+                                "source_lang": "en",
+                                "target_lang": "de",
+                                "entry_count": 1
+                            }
+                        ],
+                        "creation_time": "2021-08-03T14:16:18.329Z"
+                    }
+                }
+            },
+            {
+                "name": "glossary_replace_dictionary",
+                "kind": "json",
+                "request": {
+                    "method": "PUT",
+                    "path": "/v3/glossaries/def3a26b-3e84-45b3-84ae-0c0aaf3525f7/dictionaries",
+                    "body": {
+                        "source_lang": "en",
+                        "target_lang": "de",
+                        "entries": "Hello\tGuten Tag\nGoodbye\tTschüss",
+                        "entries_format": "tsv"
+                    }
+                },
+                "response": {
+                    "status": 200,
+                    "body": {
+                        "source_lang": "en",
+                        "target_lang": "de",
+                        "entry_count": 2
+                    }
+                }
+            }
+        ]
+    })
 }
 
 fn fixture(idx: &Value, name: &str) -> Value {
@@ -41,7 +226,7 @@ impl Sleeper for NoSleep {
 /// Mount a mock matching a fixture's exact request (method, path, query, and —
 /// when present — JSON body) and replying with its status + optional body, then
 /// build a client pointed at it.
-async fn seed(fx: &Value) -> (MockServer, DeepL) {
+async fn seed(fx: &Value) -> (MockServer, DeepLClient) {
     let server = MockServer::start().await;
     let req = &fx["request"];
     let resp = &fx["response"];
@@ -67,7 +252,7 @@ async fn seed(fx: &Value) -> (MockServer, DeepL) {
     }
     m.respond_with(tmpl).mount(&server).await;
 
-    let client = DeepL::builder("k:fx")
+    let client = DeepLClient::builder("k:fx")
         .server_url(server.uri())
         .sleeper(Arc::new(NoSleep))
         .build()

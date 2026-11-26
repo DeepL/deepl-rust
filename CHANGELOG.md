@@ -7,8 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `DeepL` is now `DeepLClient` and `DeepLBuilder` is
+  `DeepLClientBuilder`. `DeepLClient::new` returns `Result`.
+- **Breaking:** `Error` is reworked: `Authorization` (401 and 403), `NotFound`
+  (404), `TooManyRequests`, `QuotaExceeded`, `Api`, `Connection`, `Argument`,
+  `Io` and `DocumentTranslation`. Every error from an API response keeps the
+  API's error message; new `Error::status()` and `Error::should_retry()`. A
+  response that does not parse is `Error::Api`, not a network error.
+- **Breaking:** retries follow a new schedule: `max_retries` (default 5)
+  retries after the first attempt; the first wait is 1 s, then 1.6 times the
+  previous, at most 120 s, with ±23 % jitter. TLS errors and proxy error
+  answers are not retried. Calls that create a resource retry only when the
+  request was not sent; `upload_document` now retries on 429.
+- **Breaking:** requests time out after 10 s per attempt by default.
+- **Breaking:** the auth key is trimmed; an empty key, an invalid
+  `server_url` or an invalid proxy is `Error::Argument` at construction.
+- **Breaking:** the `User-Agent` is `deepl-rust/<version> (<os> <arch>)
+  rustc/<version>`, plus `<app>/<version>` with `app_info`.
+
+### Removed
+
+- **Breaking:** `DeepLBuilder::user_agent`; set a `User-Agent` with `headers`.
+- `Retry-After` headers are no longer honoured.
+- The shared contract fixtures (`fixtures/`); their cases are in the offline
+  tests.
+- The real-API tests read `DEEPL_AUTH_KEY` instead of `DEEPL_API_KEY`.
+
 ### Added
 
+- `DeepLClientBuilder::headers`, `max_retries` and `app_info`.
+- `extra_body_parameters` on `TranslateText`, `RephraseText` and
+  `CreateStyleRule`.
+- `is_free_account_auth_key`.
 - Async-first `DeepL` client with builder, Free/Pro endpoint auto-detection
   from the `:fx` key suffix, and `translate_text`.
 - Read endpoints: `get_source_languages` / `get_target_languages` (typed

@@ -9,7 +9,7 @@
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
-//! let client = deepl::DeepL::new("your-key:fx"); // :fx => free endpoint
+//! let client = deepl::DeepLClient::new("your-key:fx")?; // :fx => free endpoint
 //! let out = client.translate_text(["Hello, world!"], "DE").send().await?;
 //! println!("{}", out[0].text);
 //! # Ok(())
@@ -23,9 +23,10 @@ mod error;
 mod retry;
 mod types;
 
+pub use auth::is_free_account_auth_key;
 pub use client::{
-    CreateStyleRule, DeepL, DeepLBuilder, DocumentUpload, NewCustomInstruction, RephraseText,
-    TranslateText,
+    CreateStyleRule, DeepLClient, DeepLClientBuilder, DocumentUpload, NewCustomInstruction,
+    RephraseText, TranslateText,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};

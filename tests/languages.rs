@@ -1,4 +1,4 @@
-use deepl::DeepL;
+use deepl::DeepLClient;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -17,7 +17,7 @@ async fn source_languages_parse_without_formality_flag() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k:fx")
+    let client = DeepLClient::builder("k:fx")
         .server_url(server.uri())
         .build()
         .unwrap();
@@ -47,7 +47,7 @@ async fn target_languages_carry_the_formality_flag() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k")
+    let client = DeepLClient::builder("k")
         .server_url(server.uri())
         .build()
         .unwrap();
@@ -76,7 +76,7 @@ async fn usage_groups_subtypes_and_derives_limit_reached() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k")
+    let client = DeepLClient::builder("k")
         .server_url(server.uri())
         .build()
         .unwrap();
@@ -109,7 +109,7 @@ async fn glossary_language_pairs_are_unwrapped() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("k")
+    let client = DeepLClient::builder("k")
         .server_url(server.uri())
         .build()
         .unwrap();
@@ -133,7 +133,7 @@ async fn usage_auth_failure_maps_to_auth_error() {
         .mount(&server)
         .await;
 
-    let client = DeepL::builder("bad")
+    let client = DeepLClient::builder("bad")
         .server_url(server.uri())
         .build()
         .unwrap();
@@ -142,5 +142,8 @@ async fn usage_auth_failure_maps_to_auth_error() {
         .await
         .expect_err("403 should be an error");
 
-    assert!(matches!(err, deepl::Error::Auth));
+    assert!(matches!(
+        err,
+        deepl::Error::Authorization { status: 403, .. }
+    ));
 }

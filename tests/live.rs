@@ -1,6 +1,6 @@
 //! Live integration tests against the real DeepL API.
 //!
-//! Every test skips (passes) when `DEEPL_API_KEY` is not set, so `cargo test`
+//! Every test skips (passes) when `DEEPL_AUTH_KEY` is not set, so `cargo test`
 //! stays hermetic in CI without a key. When the key is present they exercise the
 //! full HTTP path — including Free/Pro auto-detection — and validate the shared
 //! fixtures against the API's actual behavior. Each test that creates a remote
@@ -9,25 +9,74 @@
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 
-use deepl::{DeepL, DocStatus, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, DocStatus, EntriesFormat, GlossaryDictionary};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
-fn live_client() -> Option<DeepL> {
-    match std::env::var("DEEPL_API_KEY") {
+fn live_client() -> Option<DeepLClient> {
+    match std::env::var("DEEPL_AUTH_KEY") {
         Ok(k) if !k.is_empty() => match std::env::var("DEEPL_SERVER_URL") {
             Ok(url) if !url.is_empty() => Some(
-                DeepL::builder(k)
+                DeepLClient::builder(k)
                     .server_url(url)
                     .build()
                     .expect("live client should build"),
             ),
-            _ => Some(DeepL::new(k)),
+            _ => Some(DeepLClient::new(k).expect("live client should build")),
         },
         _ => {
-            eprintln!("DEEPL_API_KEY not set; skipping live test");
+            eprintln!("DEEPL_AUTH_KEY not set; skipping live test");
             None
         }
     }
+}
+
+/// `sdktest-rust-<yyyymmddHHMM>-<rand6>-<label>`: names every resource a run
+/// creates, so concurrent runs never touch each other's resources.
+fn unique_name(label: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let rand: String = (0..6)
+        .map(|_| {
+            let c = b"abcdefghijklmnopqrstuvwxyz0123456789"[fastrand::usize(..36)];
+            c as char
+        })
+        .collect();
+    format!(
+        "sdktest-rust-{year:04}{month:02}{day:02}{:02}{:02}-{rand}-{label}",
+        rem / 3600,
+        rem % 3600 / 60
+    )
+}
+
+#[tokio::test]
+async fn live_auth_error_keeps_the_api_message() {
+    let Some(_) = live_client() else { return };
+    let mut builder = DeepLClient::builder("invalid-key-for-sdk-test");
+    if let Ok(url) = std::env::var("DEEPL_SERVER_URL") {
+        if !url.is_empty() {
+            builder = builder.server_url(url);
+        }
+    }
+    let err = builder.build().unwrap().get_usage().await.unwrap_err();
+    assert!(
+        matches!(err, deepl::Error::Authorization { .. }),
+        "expected an authorization error, got {err:?}"
+    );
+    assert!(!err.should_retry());
+    eprintln!("live auth error: {err}");
 }
 
 #[tokio::test]
@@ -83,11 +132,11 @@ async fn live_glossary_crud_en_de() {
 
     // Create.
     let created = client
-        .create_glossary("deepl-rust live test glossary", vec![dictionary])
+        .create_glossary(unique_name("glossary"), vec![dictionary])
         .await
         .expect("live glossary create should succeed");
     assert!(!created.glossary_id.is_empty());
-    assert_eq!(created.name, "deepl-rust live test glossary");
+    assert!(created.name.starts_with("sdktest-rust-"));
     eprintln!("live glossary created: {}", created.glossary_id);
 
     // Get + list see it, then delete it — wrapped so cleanup always runs.
