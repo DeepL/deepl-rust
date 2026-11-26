@@ -998,6 +998,20 @@ async fn scripted_server(
     (format!("http://{addr}"), paths)
 }
 
+/// Answers the upload and the status (done) requests, and the result request
+/// with `result`.
+fn document_script(result: fn() -> Vec<Step>) -> impl Fn(&str) -> Vec<Step> + Send + Sync {
+    move |path| {
+        if path == "/v2/document" {
+            json_answer(json!({ "document_id": DOC_ID, "document_key": DOC_KEY }))
+        } else if path.ends_with("/result") {
+            result()
+        } else {
+            json_answer(json!({ "document_id": DOC_ID, "status": "done" }))
+        }
+    }
+}
+
 /// A result body that sends 10 of its 100 bytes, then stalls.
 fn stalled_result() -> Vec<Step> {
     vec![
@@ -1131,4 +1145,38 @@ async fn an_upload_the_server_stops_reading_times_out() {
         elapsed > Duration::from_secs(4) && elapsed < Duration::from_secs(8),
         "{elapsed:?}"
     );
+}
+
+#[tokio::test]
+async fn a_dropped_download_removes_the_output() {
+    let (url, _) = scripted_server(|_| stalled_result()).await;
+    let output = temp_path("out.txt");
+    let client = client_for(&url, &RecordingSleeper::default());
+
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(500),
+        client.translate_document_download(&handle(), &output),
+    )
+    .await;
+
+    assert!(dropped.is_err(), "the download should still be running");
+    assert!(!output.exists());
+}
+
+#[tokio::test]
+async fn a_dropped_translate_document_removes_the_output() {
+    let (url, paths) = scripted_server(document_script(stalled_result)).await;
+    let input = input_file("input.txt", b"Hello");
+    let output = temp_path("out.txt");
+    let client = client_for(&url, &RecordingSleeper::default());
+
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(500),
+        client.translate_document(&input, &output, "DE").send(),
+    )
+    .await;
+
+    assert!(dropped.is_err(), "the translation should still be running");
+    assert!(paths.lock().unwrap().iter().any(|p| p.ends_with("/result")));
+    assert!(!output.exists());
 }

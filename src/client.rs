@@ -477,14 +477,11 @@ impl DeepLClient {
         handle: &DocumentHandle,
         output: impl AsRef<Path>,
     ) -> Result<(), Error> {
-        let output = output.as_ref();
-        let file = create_output(output).await?;
-        let result = self.download_into(handle, &file).await;
-        if result.is_err() {
-            drop(file);
-            let _ = tokio::fs::remove_file(output).await;
-        }
-        result
+        let (output, file) = NewOutput::create(output.as_ref()).await?;
+        self.download_into(handle, &file).await?;
+        drop(file);
+        output.keep();
+        Ok(())
     }
 
     async fn download_into(
@@ -684,13 +681,39 @@ fn extend_extra<K: Into<String>>(
     extra.extend(params.into_iter().map(|(k, v)| (k.into(), v)));
 }
 
-/// Create a document output file that must not exist yet.
-async fn create_output(output: &Path) -> Result<tokio::fs::File, Error> {
-    Ok(tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(output)
-        .await?)
+/// Removes a document output file the SDK created when dropped (on an error,
+/// or when the caller drops the future), unless [`keep`](Self::keep) ran.
+struct NewOutput {
+    path: Option<PathBuf>,
+}
+
+impl NewOutput {
+    /// Create the file, which must not exist yet. Bind the result as
+    /// `let (guard, file)`: locals drop in reverse order, so the file is
+    /// closed before the guard removes it.
+    async fn create(path: &Path) -> Result<(Self, tokio::fs::File), Error> {
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .await?;
+        let guard = NewOutput {
+            path: Some(path.to_path_buf()),
+        };
+        Ok((guard, file))
+    }
+
+    fn keep(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for NewOutput {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// Read a document input file; a missing file is an argument error.
@@ -1476,7 +1499,7 @@ impl TranslateDocument<'_> {
             handle: handle.cloned(),
             source: Box::new(source),
         };
-        let file = create_output(&self.output)
+        let (output, file) = NewOutput::create(&self.output)
             .await
             .map_err(|e| wrap(None, e))?;
         let mut handle = None;
@@ -1495,12 +1518,11 @@ impl TranslateDocument<'_> {
         }
         .await;
         match result {
-            Ok(status) => Ok(status),
-            Err(e) => {
-                drop(file);
-                let _ = tokio::fs::remove_file(&self.output).await;
-                Err(wrap(handle.as_ref(), e))
+            Ok(status) => {
+                output.keep();
+                Ok(status)
             }
+            Err(e) => Err(wrap(handle.as_ref(), e)),
         }
     }
 }

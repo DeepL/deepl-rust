@@ -66,7 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `Error::DocumentTranslation` wraps every failure of
   `translate_document`, with the `DocumentHandle` once the document was
   uploaded. A missing input file is `Error::Argument`; an existing output file
-  is an error before any request, and the output is removed on failure.
+  is an error before any request, and the output is removed on failure and
+  when the future is dropped (also for `translate_document_download`).
 - **Breaking:** `DocumentStatus` has `document_id`.
 - The per-attempt timeout no longer cuts a document transfer that still
   moves: a download restarts it with each chunk received, and an upload gets

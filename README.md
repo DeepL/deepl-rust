@@ -129,7 +129,8 @@ let status = client
 println!("billed characters: {:?}", status.billed_characters);
 ```
 
-The output file must not exist yet; it is removed if the translation fails.
+The output file must not exist yet; it is removed if the translation fails
+or the future is dropped before it finishes.
 Every failure, except a missing input file (`Error::Argument`), is an
 `Error::DocumentTranslation` wrapping the cause. Once the document is
 uploaded, the error carries its `DocumentHandle`, so you can resume without
@@ -166,7 +167,8 @@ client.translate_document_download(&handle, "report.de.docx").await?;
 - `translate_document_download(..)` streams the result to a new file. HTTP
   503 means the translation is not done: it is retried like any 5xx, then
   returned as `Error::DocumentNotReady`. A download cut off mid-body is
-  retried from the start.
+  retried from the start. The file is removed if the download fails or the
+  future is dropped.
 
 Options of `translate_document` and `translate_document_upload`:
 
