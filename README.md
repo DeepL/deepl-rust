@@ -165,8 +165,9 @@ let client = deepl::DeepLClient::builder("your-key:fx")
   included; `Content-Type`, `Content-Length`, `Transfer-Encoding` and `Host`
   keep the client's value.
 - `max_retries(..)`: retries after the first attempt, default 5.
-- `timeout(..)`: timeout of each attempt, default 10 s. An attempt may run
-  until the retry backoff for it ends, if that is later.
+- `timeout(..)`: timeout of each attempt, connection setup included, default
+  10 s. An attempt may run until the retry backoff for it ends, if that is
+  later.
 - `proxy(..)`: an `http` or `https` proxy URL.
 - `send_platform_info(..)`: the `User-Agent` is `deepl-rust/<version>`,
   followed by ` (<os> <arch>) rustc/<version>` unless this is `false`.
@@ -189,7 +190,10 @@ next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 
 Calls that create a resource (`create_glossary`, `create_style_rule`,
 `add_custom_instruction`, `upload_document`) are retried only when the request
-was not sent: on HTTP 429 and on failures before the request was written.
+was not sent: on HTTP 429 and on failures before the request was written
+(including a proxy that closes the connection before answering). For these
+calls `should_retry()` is false for a 5xx answer or a failure after sending,
+except for a response body cut off mid-read.
 
 ### Limits
 
