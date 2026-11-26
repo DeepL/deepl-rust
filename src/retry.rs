@@ -3,7 +3,7 @@ use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -62,15 +62,28 @@ impl Backoff {
     }
 }
 
-/// Connection setup seen during one attempt: set by [`PhaseLayer`] around the
-/// HTTP client's connector, read when the attempt timer fires.
+/// Connection setup and transfer progress seen during one attempt: set by
+/// [`PhaseLayer`] around the HTTP client's connector and by streamed bodies,
+/// read when the attempt timer fires.
 #[derive(Debug, Default)]
-struct AttemptPhase {
+pub(crate) struct AttemptPhase {
     connecting: AtomicBool,
     connected: AtomicBool,
+    /// When a streamed request or response body last moved data.
+    progress: Mutex<Option<Instant>>,
 }
 
 impl AttemptPhase {
+    fn mark_progress(&self) {
+        if let Ok(mut progress) = self.progress.lock() {
+            *progress = Some(Instant::now());
+        }
+    }
+
+    fn last_progress(&self) -> Option<Instant> {
+        self.progress.lock().ok().and_then(|p| *p)
+    }
+
     /// A connection (TCP, proxy tunnel, TLS) was being set up and not finished,
     /// so no request byte was written.
     fn stuck_connecting(&self) -> bool {
@@ -80,6 +93,86 @@ impl AttemptPhase {
 
 tokio::task_local! {
     static PHASE: Arc<AttemptPhase>;
+}
+
+/// Record that the current attempt moved body data, which restarts its timer.
+pub(crate) fn mark_progress() {
+    let _ = PHASE.try_with(|phase| phase.mark_progress());
+}
+
+/// Size of the chunks a [`ProgressBody`] hands to the connection.
+const UPLOAD_CHUNK: usize = 64 * 1024;
+
+/// A request body sent in chunks that restarts the attempt timer each time the
+/// connection takes the next chunk, so a large upload on a slow link does not
+/// time out while it is still being sent. Build it inside the attempt (the
+/// `build` closure of [`send`]); it is polled on the connection's own task.
+pub(crate) struct ProgressBody {
+    data: bytes::Bytes,
+    pos: usize,
+    phase: Option<Arc<AttemptPhase>>,
+}
+
+impl ProgressBody {
+    pub(crate) fn new(data: bytes::Bytes) -> Self {
+        Self {
+            data,
+            pos: 0,
+            phase: PHASE.try_with(Arc::clone).ok(),
+        }
+    }
+}
+
+impl http_body::Body for ProgressBody {
+    type Data = bytes::Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        if let Some(phase) = &self.phase {
+            phase.mark_progress();
+        }
+        if self.pos >= self.data.len() {
+            return Poll::Ready(None);
+        }
+        let end = (self.pos + UPLOAD_CHUNK).min(self.data.len());
+        let chunk = self.data.slice(self.pos..end);
+        self.pos = end;
+        Poll::Ready(Some(Ok(http_body::Frame::data(chunk))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.pos >= self.data.len()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact((self.data.len() - self.pos) as u64)
+    }
+}
+
+/// Run one attempt under its timer: `timeout` from the start of the attempt,
+/// or from the last body progress if that is later. `None` if it fired.
+async fn with_attempt_timer<F: Future>(
+    attempt: F,
+    timeout: Duration,
+    phase: &AttemptPhase,
+) -> Option<F::Output> {
+    let start = Instant::now();
+    let mut attempt = std::pin::pin!(attempt);
+    loop {
+        let from = phase.last_progress().map_or(start, |p| p.max(start));
+        let deadline = tokio::time::Instant::from_std(from + timeout);
+        match tokio::time::timeout_at(deadline, &mut attempt).await {
+            Ok(output) => return Some(output),
+            Err(_) => {
+                if phase.last_progress().is_none_or(|p| p <= from) {
+                    return None;
+                }
+            }
+        }
+    }
 }
 
 /// Records on the current attempt when a new connection starts and when it is
@@ -252,7 +345,29 @@ enum Outcome<T> {
     Done(T),
     Status(u16, Vec<u8>),
     Network(reqwest::Error),
+    Local(Error),
     TimedOut,
+}
+
+/// Why reading a successful response failed.
+pub(crate) enum ReadError {
+    /// The response body failed, e.g. cut off mid-read; retried by the
+    /// retry class like any network failure.
+    Network(reqwest::Error),
+    /// A local failure, such as writing the body to a file; never retried.
+    Local(Error),
+}
+
+impl From<reqwest::Error> for ReadError {
+    fn from(e: reqwest::Error) -> Self {
+        ReadError::Network(e)
+    }
+}
+
+impl From<io::Error> for ReadError {
+    fn from(e: io::Error) -> Self {
+        ReadError::Local(Error::Io(e))
+    }
 }
 
 /// Send the request built by `build` until it succeeds or a failure is final.
@@ -270,7 +385,7 @@ where
     run(sleeper, settings, class, &build, |resp| {
         let status = resp.status().as_u16();
         async move {
-            let bytes = resp.bytes().await?;
+            let bytes = resp.bytes().await.map_err(ReadError::Network)?;
             Ok(Body {
                 status,
                 bytes: bytes.to_vec(),
@@ -280,25 +395,24 @@ where
     .await
 }
 
-/// Like [`send`], but hands back the response for streaming instead of reading
-/// its body.
-pub(crate) async fn send_streaming<F>(
+/// Like [`send`], but hands each successful response to `read`. A network
+/// failure of `read` (a body cut off mid-read) is retried like a reset, so
+/// `read` must start over on every call; a [`ReadError::Local`] ends the call.
+/// Call [`mark_progress`] in `read` while data moves, so a long transfer does
+/// not time out.
+pub(crate) async fn receive<F, R, Fut, T>(
     sleeper: &dyn Sleeper,
     settings: &RetrySettings,
     class: RetryClass,
     build: F,
-) -> Result<reqwest::Response, Error>
+    read: R,
+) -> Result<T, Error>
 where
     F: Fn() -> reqwest::RequestBuilder,
+    R: Fn(reqwest::Response) -> Fut,
+    Fut: Future<Output = Result<T, ReadError>>,
 {
-    run(
-        sleeper,
-        settings,
-        class,
-        &build,
-        |resp| async move { Ok(resp) },
-    )
-    .await
+    run(sleeper, settings, class, &build, read).await
 }
 
 async fn run<F, R, Fut, T>(
@@ -311,7 +425,7 @@ async fn run<F, R, Fut, T>(
 where
     F: Fn() -> reqwest::RequestBuilder,
     R: Fn(reqwest::Response) -> Fut,
-    Fut: Future<Output = Result<T, reqwest::Error>>,
+    Fut: Future<Output = Result<T, ReadError>>,
 {
     let mut backoff = Backoff::new();
     let mut retries = 0u32;
@@ -325,7 +439,8 @@ where
             match build().send().await {
                 Ok(resp) if resp.status().is_success() => match read(resp).await {
                     Ok(v) => Outcome::Done(v),
-                    Err(e) => Outcome::Network(e),
+                    Err(ReadError::Network(e)) => Outcome::Network(e),
+                    Err(ReadError::Local(e)) => Outcome::Local(e),
                 },
                 Ok(resp) => {
                     let status = resp.status().as_u16();
@@ -337,12 +452,13 @@ where
                 Err(e) => Outcome::Network(e),
             }
         });
-        let outcome = tokio::time::timeout(attempt_timeout, attempt)
+        let outcome = with_attempt_timer(attempt, attempt_timeout, &phase)
             .await
             .unwrap_or(Outcome::TimedOut);
 
         let (error, retry) = match outcome {
             Outcome::Done(v) => return Ok(v),
+            Outcome::Local(e) => return Err(e),
             Outcome::Status(status, body) => {
                 let retry = status == 429 || (class == RetryClass::Full && status >= 500);
                 (
@@ -424,6 +540,64 @@ mod tests {
             b.next_wait(0.0),
             Duration::from_micros(4_096_000).mul_f64(0.77)
         );
+    }
+
+    #[tokio::test]
+    async fn body_progress_restarts_the_attempt_timer() {
+        let phase = AttemptPhase::default();
+        let attempt = async {
+            for _ in 0..8 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                phase.mark_progress();
+            }
+            "done"
+        };
+        let started = Instant::now();
+        let output = with_attempt_timer(attempt, Duration::from_millis(150), &phase).await;
+        assert_eq!(output, Some("done"));
+        assert!(started.elapsed() >= Duration::from_millis(400));
+    }
+
+    #[tokio::test]
+    async fn the_attempt_timer_runs_from_the_last_progress() {
+        let phase = AttemptPhase::default();
+        let attempt = async {
+            for _ in 0..3 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                phase.mark_progress();
+            }
+            // Waiting for the response after the body was sent.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        };
+        let started = Instant::now();
+        let output = with_attempt_timer(attempt, Duration::from_millis(200), &phase).await;
+        assert_eq!(output, None);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(350) && elapsed < Duration::from_secs(2),
+            "{elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_upload_body_marks_progress_for_each_chunk() {
+        use http_body::Body as _;
+
+        let phase = Arc::new(AttemptPhase::default());
+        let data = bytes::Bytes::from(vec![7u8; 2 * UPLOAD_CHUNK + 1]);
+        let mut body = PHASE.sync_scope(phase.clone(), || ProgressBody::new(data.clone()));
+        assert_eq!(body.size_hint().exact(), Some(data.len() as u64));
+        let mut sent = Vec::new();
+        let mut marks = Vec::new();
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        while let Poll::Ready(Some(frame)) = Pin::new(&mut body).poll_frame(&mut cx) {
+            sent.extend_from_slice(&frame.unwrap().into_data().unwrap());
+            marks.push(phase.last_progress().unwrap());
+        }
+        assert_eq!(sent, data);
+        assert_eq!(marks.len(), 3);
+        assert!(phase.last_progress().unwrap() >= marks[2]);
     }
 
     #[test]

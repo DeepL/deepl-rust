@@ -54,9 +54,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `glossary` together with `glossary_ids` or more than five `glossary_ids`,
   and for a `translation_memory_threshold` without `translation_memory` or
   above 100.
+- **Breaking:** document translation follows the method names of the other
+  DeepL SDKs: `translate_document` (upload, wait, download),
+  `translate_document_upload`, `translate_document_get_status`,
+  `translate_document_wait_until_done` and `translate_document_download`. The
+  first, second and fourth return request builders.
+- **Breaking:** waiting for a document checks its status every 5 s and has no
+  time limit unless `timeout(..)` is set (was: 5–30 s following
+  `seconds_remaining`, at most 5 minutes). A failed translation or an expired
+  timeout is `Error::Api`.
+- **Breaking:** `Error::DocumentTranslation` wraps every failure of
+  `translate_document`, with the `DocumentHandle` once the document was
+  uploaded. A missing input file is `Error::Argument`; an existing output file
+  is an error before any request, and the output is removed on failure.
+- **Breaking:** `DocumentStatus` has `document_id`.
+- The per-attempt timeout restarts while a document upload or download moves
+  data, so a large file on a slow link no longer times out mid-transfer.
+- A document download cut off mid-body is retried from the start.
 
 ### Removed
 
+- **Breaking:** `upload_document`, `DocumentUpload`, `document_status`,
+  `download_document` and `translate_document_from_path`; see the new
+  document methods.
 - **Breaking:** `DeepLBuilder::user_agent`; set a `User-Agent` with `headers`.
 - **Breaking:** `TranslateText::show_billed_characters`; billed characters are
   always requested.
@@ -75,6 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DeepLClientBuilder::headers`, `max_retries` and `app_info`.
 - `extra_body_parameters` on `TranslateText`, `RephraseText` and
   `CreateStyleRule`.
+- Document upload options `source_lang`, `glossary`, `glossary_ids`,
+  `style_rule`, `style_profile`, `translation_memory`,
+  `translation_memory_threshold`, `filename`, `output_format`,
+  `enable_watermark` and `extra_body_parameters`; the upload returns
+  `Error::Argument` without sending a request for the same invalid
+  combinations as text translation, and for a glossary without `source_lang`.
+- `translate_document_wait_until_done` with `timeout(..)`.
+- `DocumentStatus::ok()` and `DocumentStatus::done()`.
+- `Error::DocumentNotReady`: HTTP 503 on a document download, after retries.
 - `is_free_account_auth_key`.
 - Async-first `DeepL` client with builder, Free/Pro endpoint auto-detection
   from the `:fx` key suffix, and `translate_text`.

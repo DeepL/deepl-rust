@@ -101,12 +101,16 @@ async fn live_document_round_trip_en_to_de() {
     let output = std::env::temp_dir().join("deepl-live-doc-output.txt");
     std::fs::write(&input, b"Hello, world! This is a small document.").unwrap();
 
+    let _ = std::fs::remove_file(&output);
+
     let status = client
-        .translate_document_from_path(&input, &output, "DE")
+        .translate_document(&input, &output, "DE")
+        .send()
         .await
-        .expect("live document round trip (upload -> poll -> download) should succeed");
+        .expect("live document round trip (upload -> wait -> download) should succeed");
 
     assert_eq!(status.status, DocumentStatusCode::Done);
+    assert!(status.done());
     let translated = std::fs::read_to_string(&output).expect("output file should exist");
     assert!(
         !translated.trim().is_empty(),

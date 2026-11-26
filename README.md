@@ -112,6 +112,87 @@ let client = deepl::DeepLClient::builder("your-key").server_url("http://localhos
 `deepl::is_free_account_auth_key(key)` tells whether a key is a DeepL API Free
 key (it ends with `:fx`).
 
+### Translating documents
+
+`translate_document` uploads a file, waits until the translation is done and
+writes the result to a new file:
+
+```rust
+use std::time::Duration;
+
+let status = client
+    .translate_document("report.docx", "report.de.docx", "DE")
+    .source_lang("EN")
+    .timeout(Duration::from_secs(600))
+    .send()
+    .await?;
+println!("billed characters: {:?}", status.billed_characters);
+```
+
+The output file must not exist yet; it is removed if the translation fails.
+Every failure, except a missing input file (`Error::Argument`), is an
+`Error::DocumentTranslation` wrapping the cause. Once the document is
+uploaded, the error carries its `DocumentHandle`, so you can resume without
+uploading (and paying for) it again.
+
+The steps are also available one by one:
+
+```rust
+let handle = client
+    .translate_document_upload("report.docx", "DE")
+    .send()
+    .await?;
+let status = client.translate_document_get_status(&handle).await?;
+println!("{} ok={} done={}", status.status, status.ok(), status.done());
+client
+    .translate_document_wait_until_done(&handle)
+    .timeout(Duration::from_secs(600))
+    .send()
+    .await?;
+client.translate_document_download(&handle, "report.de.docx").await?;
+```
+
+- `translate_document_upload(..)` returns a `DocumentHandle`. It is retried
+  only on HTTP 429 and on failures before the upload was sent.
+- `translate_document_get_status(..)` returns a `DocumentStatus`:
+  `document_id`, `status`, and `seconds_remaining`, `billed_characters` and
+  `error_message` when the API sends them. `ok()` is false once the
+  translation failed; `done()` is true once it succeeded.
+- `translate_document_wait_until_done(..)` checks the status every 5 s until
+  the translation is done and returns the final status. A failed translation
+  is `Error::Api` with the API's message. `timeout(..)` limits the wait
+  (default: no limit; zero checks once); when it expires the call returns
+  `Error::Api`, and it never runs past it.
+- `translate_document_download(..)` streams the result to a new file. HTTP
+  503 means the translation is not done: it is retried like any 5xx, then
+  returned as `Error::DocumentNotReady`. A download cut off mid-body is
+  retried from the start.
+
+Options of `translate_document` and `translate_document_upload`:
+
+- `source_lang(..)`: the source language; unset, the API detects it.
+  Required with a glossary.
+- `formality(..)`.
+- `glossary(..)`: a glossary, as its ID or a `Glossary`. `glossary_ids(..)`:
+  up to five of them. Use one or the other.
+- `style_rule(..)`, `style_profile(..)`, `translation_memory(..)` and
+  `translation_memory_threshold(..)`, as for text translation.
+- `filename(..)`: the file name sent with the upload; the API reads the
+  format from its extension. Default: the input's file name.
+- `output_format(..)`: the file extension of the output format, e.g. `pdf`.
+- `enable_watermark(..)`: add a watermark to the translated document.
+- `extra_body_parameters(..)`: see [Configuration](#configuration). In the
+  multipart upload a `null` value removes the field, lists are comma-joined.
+- `timeout(..)` (`translate_document` only): limits the wait between upload
+  and download.
+
+`send()` returns `Error::Argument` without sending a request if the input file
+does not exist, `target_lang` or `source_lang` is empty, `glossary` and
+`glossary_ids` are both set or `glossary_ids` has more than five entries, a
+glossary is set without `source_lang`, or `translation_memory_threshold` is set
+without `translation_memory` or is above 100. `Error::Io` reports an input
+that cannot be read or an output that cannot be created.
+
 ### Languages and usage
 
 ```rust
@@ -209,7 +290,8 @@ the call could succeed.
 | `Error::Connection { message, should_retry }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument(_)` | an invalid argument, raised before any request |
 | `Error::Io(_)` | local file read/write failure (document APIs) |
-| `Error::DocumentTranslation { handle, source }` | document translation failed; the handle is kept so you can poll or download again |
+| `Error::DocumentNotReady { message }` | 503 on a document download: the translation is not done |
+| `Error::DocumentTranslation { handle, source }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
 
 ### Configuration
 
@@ -242,7 +324,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 - `max_retries(..)`: retries after the first attempt, default 5.
 - `timeout(..)`: timeout of each attempt, connection setup included, default
   10 s. An attempt may run until the retry backoff for it ends, if that is
-  later.
+  later. While a document upload or download moves data, the timer restarts
+  with each chunk, so a large file on a slow link does not time out.
 - `proxy(..)`: an `http` or `https` proxy URL.
 - `send_platform_info(..)`: the `User-Agent` is `deepl-rust/<version>`,
   followed by ` (<os> <arch>) rustc/<version>` unless this is `false`.
@@ -252,7 +335,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 - `sleeper(..)`: replaces the wait between retries and polls (for tests).
 
 Request builders whose method sends a body (`translate_text`,
-`translate_texts`, `rephrase_text`, `create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
+`translate_texts`, `translate_document`, `translate_document_upload`,
+`rephrase_text`, `create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
 body last, replacing a field the client sets, sent as given (`null` included).
 
 ### Retries
@@ -264,7 +348,7 @@ next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 `Retry-After` headers are ignored.
 
 Calls that create a resource (`create_glossary`, `create_style_rule`,
-`add_custom_instruction`, `upload_document`) are retried only when the request
+`add_custom_instruction`, `translate_document_upload`) are retried only when the request
 was not sent: on HTTP 429 and on failures before the request was written
 (including a proxy that closes the connection before answering). For these
 calls `should_retry()` is false for a 5xx answer or a failure after sending,

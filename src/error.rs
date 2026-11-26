@@ -75,7 +75,16 @@ pub enum Error {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// A document translation failed. Carries the [`DocumentHandle`] once the
+    /// HTTP 503 on a document download, after retries: the translation is not
+    /// done yet.
+    #[error("document not ready: {message}")]
+    DocumentNotReady {
+        /// The API's error message.
+        message: String,
+    },
+
+    /// Any failure of [`translate_document`](crate::DeepLClient::translate_document),
+    /// wrapping the cause. Carries the [`DocumentHandle`] once the
     /// document was uploaded, so the caller can poll or download again without
     /// uploading (and paying for) it again.
     #[error("document translation failed: {source}")]
@@ -105,6 +114,7 @@ impl Error {
             Error::TooManyRequests { .. } => Some(429),
             Error::QuotaExceeded { .. } => Some(456),
             Error::Api { status, .. } => *status,
+            Error::DocumentNotReady { .. } => Some(503),
             Error::DocumentTranslation { source, .. } => source.status(),
             _ => None,
         }
@@ -117,7 +127,7 @@ impl Error {
     #[must_use]
     pub fn should_retry(&self) -> bool {
         match self {
-            Error::TooManyRequests { .. } => true,
+            Error::TooManyRequests { .. } | Error::DocumentNotReady { .. } => true,
             Error::Api { should_retry, .. } | Error::Connection { should_retry, .. } => {
                 *should_retry
             }

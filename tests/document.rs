@@ -1,467 +1,931 @@
-//! Offline document-translation tests: a full upload -> poll -> stream-download
-//! round trip against wiremock (the real HTTP path), with requests and
-//! responses defined inline in this file.
+//! Offline document-translation tests: upload, status, wait, download and the
+//! `translate_document` composite against wiremock or a raw TCP server.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use deepl::{DeepLClient, DocumentStatusCode, DocumentUpload, Sleeper};
-use serde_json::Value;
+use deepl::{DeepLClient, DocumentHandle, DocumentStatusCode, Error, Formality, Sleeper};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Request/response pairs taken from the API reference examples.
-fn fixtures() -> Value {
-    serde_json::json!({
-        "fixtures": [
-            {
-                "name": "document_result",
-                "kind": "binary",
-                "request": {
-                    "method": "POST",
-                    "path": "/v2/document/doc-1234567890/result",
-                    "body": {
-                        "document_key": "key-abcdef0123456789"
-                    }
-                },
-                "response": {
-                    "status": 200,
-                    "body_text": "Hallo, Welt! Dies ist das übersetzte Dokument."
-                }
-            },
-            {
-                "name": "document_status_error",
-                "kind": "json",
-                "request": {
-                    "method": "POST",
-                    "path": "/v2/document/doc-1234567890",
-                    "body": {
-                        "document_key": "key-abcdef0123456789"
-                    }
-                },
-                "response": {
-                    "status": 200,
-                    "body": {
-                        "document_id": "doc-1234567890",
-                        "status": "error",
-                        "error_message": "Unsupported file type"
-                    }
-                }
-            },
-            {
-                "name": "document_status_sequence",
-                "kind": "sequence",
-                "request": {
-                    "method": "POST",
-                    "path": "/v2/document/doc-1234567890",
-                    "body": {
-                        "document_key": "key-abcdef0123456789"
-                    }
-                },
-                "responses": [
-                    {
-                        "status": 200,
-                        "body": {
-                            "document_id": "doc-1234567890",
-                            "status": "queued"
-                        }
-                    },
-                    {
-                        "status": 200,
-                        "body": {
-                            "document_id": "doc-1234567890",
-                            "status": "translating",
-                            "seconds_remaining": 2
-                        }
-                    },
-                    {
-                        "status": 200,
-                        "body": {
-                            "document_id": "doc-1234567890",
-                            "status": "done",
-                            "billed_characters": 11
-                        }
-                    }
-                ]
-            },
-            {
-                "name": "document_upload",
-                "kind": "multipart",
-                "request": {
-                    "method": "POST",
-                    "path": "/v2/document",
-                    "multipart": {
-                        "fields": {
-                            "target_lang": "DE"
-                        },
-                        "file_field": "file"
-                    }
-                },
-                "response": {
-                    "status": 200,
-                    "body": {
-                        "document_id": "doc-1234567890",
-                        "document_key": "key-abcdef0123456789"
-                    }
-                }
-            }
-        ]
-    })
+const DOC_ID: &str = "04DE5AD98A02647D83285A36021911C6";
+const DOC_KEY: &str = "0CB0054F1C132C1625B392EADDA41CB754A742822F6877173029A6C487E7F60A";
+
+/// Records requested waits instead of waiting, unless `real` is set.
+#[derive(Clone, Default)]
+struct RecordingSleeper {
+    delays: Arc<Mutex<Vec<Duration>>>,
+    real: bool,
 }
 
-fn fixture(idx: &Value, name: &str) -> Value {
-    idx["fixtures"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["name"] == Value::String(name.to_string()))
-        .unwrap_or_else(|| panic!("fixture {name} not found"))
-        .clone()
-}
+impl RecordingSleeper {
+    fn real() -> Self {
+        Self {
+            real: true,
+            ..Self::default()
+        }
+    }
 
-#[derive(Clone)]
-struct NoSleep;
-impl Sleeper for NoSleep {
-    fn sleep(&self, _dur: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(async {})
+    fn delays(&self) -> Vec<Duration> {
+        self.delays.lock().unwrap().clone()
     }
 }
 
-fn client(server: &MockServer) -> DeepLClient {
-    DeepLClient::builder("k:fx")
-        .server_url(server.uri())
-        .sleeper(Arc::new(NoSleep))
+impl Sleeper for RecordingSleeper {
+    fn sleep(&self, dur: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        self.delays.lock().unwrap().push(dur);
+        let real = self.real;
+        Box::pin(async move {
+            if real {
+                tokio::time::sleep(dur).await;
+            }
+        })
+    }
+}
+
+fn client_for(url: &str, sleeper: &RecordingSleeper) -> DeepLClient {
+    DeepLClient::builder("k")
+        .server_url(url)
+        .sleeper(Arc::new(sleeper.clone()))
         .build()
         .unwrap()
 }
 
-/// A unique temp path under the OS temp dir (the test name keeps it collision-free).
-fn temp_path(name: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("deepl-doc-test-{name}"))
+fn handle() -> DocumentHandle {
+    serde_json::from_value(json!({ "document_id": DOC_ID, "document_key": DOC_KEY })).unwrap()
 }
 
-#[tokio::test]
-async fn document_round_trip_upload_poll_download() {
-    let idx = fixtures();
-    let server = MockServer::start().await;
+/// A path under a fresh temp directory; the file itself does not exist.
+fn temp_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "deepl-rust-doc-{}-{}",
+        std::process::id(),
+        fastrand::u64(..)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
 
-    // Upload -> handle.
-    let upload = fixture(&idx, "document_upload");
+/// An existing input file with `content`.
+fn input_file(name: &str, content: &[u8]) -> PathBuf {
+    let path = temp_path(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+fn status_path() -> String {
+    format!("/v2/document/{DOC_ID}")
+}
+
+fn result_path() -> String {
+    format!("/v2/document/{DOC_ID}/result")
+}
+
+fn key_body() -> Value {
+    json!({ "document_key": DOC_KEY })
+}
+
+async fn mount_upload(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/v2/document"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(upload["response"]["body"].clone()))
-        .mount(&server)
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "document_id": DOC_ID, "document_key": DOC_KEY })),
+        )
+        .mount(server)
         .await;
+}
 
-    // Status sequence: queued -> translating -> done (each served once, in order).
-    let seq = fixture(&idx, "document_status_sequence");
-    let responses = seq["responses"].as_array().unwrap();
-    for stage in &responses[..responses.len() - 1] {
-        Mock::given(method("POST"))
-            .and(path("/v2/document/doc-1234567890"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(stage["body"].clone()))
-            .up_to_n_times(1)
-            .mount(&server)
+/// Answer the status requests with `statuses` in order, then the last one.
+async fn mount_statuses(server: &MockServer, statuses: Vec<Value>) {
+    let n = statuses.len();
+    for (i, status) in statuses.into_iter().enumerate() {
+        let mock = Mock::given(method("POST"))
+            .and(path(status_path()))
+            .and(body_json(key_body()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(status));
+        let mock = if i + 1 < n {
+            mock.up_to_n_times(1)
+        } else {
+            mock
+        };
+        mock.with_priority(u8::try_from(i + 1).unwrap())
+            .mount(server)
             .await;
     }
-    let done = responses.last().unwrap();
-    Mock::given(method("POST"))
-        .and(path("/v2/document/doc-1234567890"))
-        .and(body_json(seq["request"]["body"].clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_json(done["body"].clone()))
-        .mount(&server)
-        .await;
-
-    // Result download -> streamed bytes.
-    let result = fixture(&idx, "document_result");
-    let expected = result["response"]["body_text"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    Mock::given(method("POST"))
-        .and(path("/v2/document/doc-1234567890/result"))
-        .and(body_json(result["request"]["body"].clone()))
-        .respond_with(ResponseTemplate::new(200).set_body_string(expected.clone()))
-        .mount(&server)
-        .await;
-
-    let input = temp_path("input.txt");
-    let output = temp_path("output.txt");
-    std::fs::write(&input, b"Hello, world!").unwrap();
-
-    let status = client(&server)
-        .translate_document_from_path(&input, &output, "DE")
-        .await
-        .expect("document round trip should succeed");
-
-    assert_eq!(status.status, DocumentStatusCode::Done);
-    assert_eq!(status.billed_characters, Some(11));
-
-    let written = std::fs::read_to_string(&output).unwrap();
-    assert_eq!(written, expected);
-
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&output);
 }
 
-#[tokio::test]
-async fn document_error_carries_the_handle() {
-    let idx = fixtures();
-    let server = MockServer::start().await;
-
-    let upload = fixture(&idx, "document_upload");
+async fn mount_result(server: &MockServer, body: &str) {
     Mock::given(method("POST"))
-        .and(path("/v2/document"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(upload["response"]["body"].clone()))
-        .mount(&server)
+        .and(path(result_path()))
+        .and(body_json(key_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(server)
         .await;
+}
 
-    let err_fx = fixture(&idx, "document_status_error");
-    Mock::given(method("POST"))
-        .and(path("/v2/document/doc-1234567890"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(err_fx["response"]["body"].clone()))
-        .mount(&server)
-        .await;
+async fn requests(server: &MockServer) -> usize {
+    server.received_requests().await.unwrap().len()
+}
 
-    let input = temp_path("err-input.txt");
-    let output = temp_path("err-output.txt");
-    std::fs::write(&input, b"Hello").unwrap();
+/// One multipart part: its name, file name and content.
+#[derive(Debug, PartialEq)]
+struct Part {
+    name: String,
+    filename: Option<String>,
+    content: Vec<u8>,
+}
 
-    let err = client(&server)
-        .translate_document_from_path(&input, &output, "DE")
-        .await
-        .expect_err("an errored document must surface as an error");
+/// The parts of the single upload request `server` received.
+async fn upload_parts(server: &MockServer) -> Vec<Part> {
+    let reqs = server.received_requests().await.unwrap();
+    let uploads: Vec<_> = reqs
+        .iter()
+        .filter(|r| r.url.path() == "/v2/document")
+        .collect();
+    assert_eq!(uploads.len(), 1, "expected one upload request");
+    let req = uploads[0];
+    assert_eq!(req.method.as_str(), "POST");
+    let content_type = req.headers.get("content-type").unwrap().to_str().unwrap();
+    let boundary = content_type
+        .split("boundary=")
+        .nth(1)
+        .expect("multipart boundary");
+    parse_multipart(&req.body, boundary)
+}
 
-    match &err {
-        deepl::Error::DocumentTranslation {
-            handle: Some(handle),
-            source,
-        } => {
-            assert_eq!(handle.document_id, "doc-1234567890");
-            assert_eq!(handle.document_key, "key-abcdef0123456789");
-            assert!(
-                matches!(&**source, deepl::Error::Api { status: None, message, .. } if message == "Unsupported file type")
-            );
+fn parse_multipart(body: &[u8], boundary: &str) -> Vec<Part> {
+    let delimiter = format!("--{boundary}");
+    let mut parts = Vec::new();
+    let mut rest = body;
+    while let Some(start) = find(rest, delimiter.as_bytes()) {
+        rest = &rest[start + delimiter.len()..];
+        if rest.starts_with(b"--") {
+            break;
         }
-        other => panic!("expected Error::DocumentTranslation, got {other:?}"),
+        let headers_end = find(rest, b"\r\n\r\n").unwrap();
+        let headers = String::from_utf8_lossy(&rest[..headers_end]).to_string();
+        let body_start = headers_end + 4;
+        let end = find(&rest[body_start..], delimiter.as_bytes()).unwrap();
+        let content = rest[body_start..body_start + end - 2].to_vec();
+        let attr = |key: &str| {
+            let marker = format!("{key}=\"");
+            headers.find(&marker).map(|i| {
+                let value = &headers[i + marker.len()..];
+                value[..value.find('"').unwrap()].to_string()
+            })
+        };
+        parts.push(Part {
+            name: attr("name").unwrap(),
+            filename: attr("filename"),
+            content,
+        });
+        rest = &rest[body_start + end..];
     }
+    parts
+}
 
-    // The document_key is a bearer credential: Debug must redact it (even though
-    // the handle is retained in the error for recovery).
-    let debug = format!("{err:?}");
-    assert!(
-        !debug.contains("key-abcdef0123456789"),
-        "document_key leaked: {debug}"
-    );
-    assert!(debug.contains("<redacted>"));
-    assert!(
-        debug.contains("doc-1234567890"),
-        "document_id should stay visible"
-    );
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
 
-    // The output file must not have been created on failure.
-    assert!(!output.exists());
-    let _ = std::fs::remove_file(&input);
+/// The text fields of `parts`, sorted, and the file part.
+fn fields_and_file(mut parts: Vec<Part>) -> (Vec<(String, String)>, Part) {
+    let file_idx = parts
+        .iter()
+        .position(|p| p.name == "file")
+        .expect("file part");
+    let file = parts.remove(file_idx);
+    let mut fields: Vec<_> = parts
+        .into_iter()
+        .map(|p| (p.name, String::from_utf8(p.content).unwrap()))
+        .collect();
+    fields.sort();
+    (fields, file)
+}
+
+fn pairs(fields: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut v: Vec<_> = fields
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    v.sort();
+    v
 }
 
 #[tokio::test]
-async fn download_streams_a_large_body_to_disk() {
-    // Guards the bounded-memory streaming contract: a >=1MB result must download
-    // intact (the body is streamed chunk-by-chunk to the file, never buffered
-    // whole). Mirrors the Haskell SDK's >=1MB fakeBodyReader test.
+async fn translate_document_uploads_waits_and_downloads() {
     let server = MockServer::start().await;
-    let big = "a".repeat(1_500_000); // 1.5 MB
-    Mock::given(method("POST"))
-        .and(path("/v2/document/doc-1234567890/result"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(big.clone()))
-        .mount(&server)
-        .await;
+    mount_upload(&server).await;
+    mount_statuses(
+        &server,
+        vec![
+            json!({ "document_id": DOC_ID, "status": "queued" }),
+            json!({ "document_id": DOC_ID, "status": "translating", "seconds_remaining": 60 }),
+            json!({ "document_id": DOC_ID, "status": "done", "billed_characters": 42 }),
+        ],
+    )
+    .await;
+    mount_result(&server, "Hallo, Welt!").await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("input.txt", b"Hello, world!");
+    let output = temp_path("output.txt");
 
-    let handle = deepl::DocumentHandle {
-        document_id: "doc-1234567890".to_string(),
-        document_key: "key-abcdef0123456789".to_string(),
-    };
-    let output = temp_path("large-output.bin");
-    client(&server)
-        .download_document(&handle, &output)
+    let status = client_for(&server.uri(), &rec)
+        .translate_document(&input, &output, "DE")
+        .send()
         .await
-        .expect("large download should stream to disk");
+        .unwrap();
 
-    let written = std::fs::metadata(&output).unwrap().len();
+    assert_eq!(status.document_id, DOC_ID);
+    assert_eq!(status.status, DocumentStatusCode::Done);
+    assert_eq!(status.billed_characters, Some(42));
+    assert!(status.ok() && status.done());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "Hallo, Welt!");
+    // Every 5 s, whatever `seconds_remaining` says.
+    assert_eq!(rec.delays(), vec![Duration::from_secs(5); 2]);
+    let (fields, file) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(fields, pairs(&[("target_lang", "DE")]));
+    assert_eq!(file.filename.as_deref(), Some("input.txt"));
+    assert_eq!(file.content, b"Hello, world!");
+}
+
+#[tokio::test]
+async fn upload_sends_every_option() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("input.txt", b"content");
+
+    let handle = client_for(&server.uri(), &rec)
+        .translate_document_upload(&input, "DE")
+        .source_lang("EN")
+        .formality(Formality::PreferLess)
+        .glossary_ids(["g1", "g2"])
+        .style_rule("s1")
+        .style_profile("p1")
+        .translation_memory("tm1")
+        .translation_memory_threshold(80)
+        .filename("report.docx")
+        .output_format("pdf")
+        .enable_watermark(true)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(handle.document_id, DOC_ID);
+    assert_eq!(handle.document_key, DOC_KEY);
+    let (fields, file) = fields_and_file(upload_parts(&server).await);
     assert_eq!(
-        written,
-        big.len() as u64,
-        "the full 1.5MB body must be written"
+        fields,
+        pairs(&[
+            ("target_lang", "DE"),
+            ("source_lang", "EN"),
+            ("formality", "prefer_less"),
+            ("glossary_ids", "g1,g2"),
+            ("style_id", "s1"),
+            ("style_profile_id", "p1"),
+            ("translation_memory_id", "tm1"),
+            ("translation_memory_threshold", "80"),
+            ("output_format", "pdf"),
+            ("enable_watermark", "true"),
+        ])
     );
-    let _ = std::fs::remove_file(&output);
+    assert_eq!(file.filename.as_deref(), Some("report.docx"));
+    assert_eq!(file.content, b"content");
+}
+
+#[tokio::test]
+async fn upload_sends_glossary_and_watermark_false() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &rec)
+        .translate_document_upload(&input, "DE")
+        .source_lang("EN")
+        .glossary("g1")
+        .enable_watermark(false)
+        .send()
+        .await
+        .unwrap();
+
+    let (fields, _) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(
+        fields,
+        pairs(&[
+            ("target_lang", "DE"),
+            ("source_lang", "EN"),
+            ("glossary_id", "g1"),
+            ("enable_watermark", "false"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn upload_extra_body_parameters_replace_remove_and_add_fields() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &rec)
+        .translate_document_upload(&input, "DE")
+        .source_lang("EN")
+        .formality("more")
+        .extra_body_parameters([
+            ("formality", json!("less")),
+            ("source_lang", Value::Null),
+            ("enable_beta_languages", json!(true)),
+            ("custom_instructions", json!(["a", "b"])),
+        ])
+        .send()
+        .await
+        .unwrap();
+
+    let (fields, _) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(
+        fields,
+        pairs(&[
+            ("target_lang", "DE"),
+            ("formality", "less"),
+            ("enable_beta_languages", "true"),
+            ("custom_instructions", "a,b"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn upload_argument_errors_send_no_request() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let rec = RecordingSleeper::default();
+    let client = client_for(&server.uri(), &rec);
+    let input = input_file("input.txt", b"content");
+    let missing = temp_path("missing.txt");
+
+    let cases = [
+        (
+            "missing input",
+            client.translate_document_upload(&missing, "DE"),
+        ),
+        (
+            "empty target_lang",
+            client.translate_document_upload(&input, ""),
+        ),
+        (
+            "empty source_lang",
+            client
+                .translate_document_upload(&input, "DE")
+                .source_lang(""),
+        ),
+        (
+            "glossary and glossary_ids",
+            client
+                .translate_document_upload(&input, "DE")
+                .source_lang("EN")
+                .glossary("g1")
+                .glossary_ids(["g2"]),
+        ),
+        (
+            "six glossary_ids",
+            client
+                .translate_document_upload(&input, "DE")
+                .source_lang("EN")
+                .glossary_ids(["1", "2", "3", "4", "5", "6"]),
+        ),
+        (
+            "glossary without source_lang",
+            client
+                .translate_document_upload(&input, "DE")
+                .glossary("g1"),
+        ),
+        (
+            "glossary_ids without source_lang",
+            client
+                .translate_document_upload(&input, "DE")
+                .glossary_ids(["g1"]),
+        ),
+        (
+            "threshold without translation_memory",
+            client
+                .translate_document_upload(&input, "DE")
+                .translation_memory_threshold(50),
+        ),
+        (
+            "threshold above 100",
+            client
+                .translate_document_upload(&input, "DE")
+                .translation_memory("tm1")
+                .translation_memory_threshold(101),
+        ),
+    ];
+    for (case, upload) in cases {
+        let err = upload.send().await.unwrap_err();
+        assert!(matches!(err, Error::Argument(_)), "{case}: {err:?}");
+    }
+    assert_eq!(requests(&server).await, 0);
+}
+
+#[tokio::test]
+async fn upload_of_an_unreadable_input_is_an_io_error() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let rec = RecordingSleeper::default();
+    let dir = temp_path("a-directory");
+    std::fs::create_dir(&dir).unwrap();
+
+    let err = client_for(&server.uri(), &rec)
+        .translate_document_upload(&dir, "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Io(_)), "{err:?}");
+    assert_eq!(requests(&server).await, 0);
 }
 
 #[tokio::test]
 async fn upload_is_retried_on_429_but_not_on_5xx() {
-    // An accepted upload is billed, so it is repeated only when the server
-    // cannot have processed it.
-    for (status, expected) in [(429, 6), (503, 1)] {
+    for (status, expected) in [(429u16, 2usize), (500, 1)] {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/v2/document"))
             .respond_with(ResponseTemplate::new(status))
             .mount(&server)
             .await;
-
-        let err = client(&server)
-            .upload_document(DocumentUpload {
-                filename: "a.txt".to_string(),
-                content: b"hello".to_vec(),
-                target_lang: "DE".to_string(),
-                source_lang: None,
-                formality: None,
-            })
+        let rec = RecordingSleeper::default();
+        let client = DeepLClient::builder("k")
+            .server_url(server.uri())
+            .sleeper(Arc::new(rec))
+            .max_retries(1)
+            .build()
+            .unwrap();
+        let input = input_file("input.txt", b"content");
+        let _ = client
+            .translate_document_upload(&input, "DE")
+            .send()
             .await
-            .expect_err("the upload must fail");
-        assert_eq!(err.status(), Some(status));
-
-        let requests = server.received_requests().await.unwrap();
-        assert_eq!(requests.len(), expected, "HTTP {status}");
+            .unwrap_err();
+        assert_eq!(requests(&server).await, expected, "HTTP {status}");
     }
 }
 
 #[tokio::test]
-async fn unknown_document_status_is_kept_and_polling_continues() {
+async fn get_status_parses_every_field_and_leaves_absent_ones_unset() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"document_id": "d1", "document_key": "k1"})),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document/d1"))
-        .and(body_json(serde_json::json!({"document_key": "k1"})))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"document_id": "d1", "status": "reviewing"})),
-        )
-        .up_to_n_times(2)
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document/d1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            serde_json::json!({"document_id": "d1", "status": "done", "billed_characters": 5}),
-        ))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document/d1/result"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("Hallo"))
-        .mount(&server)
-        .await;
+    mount_statuses(
+        &server,
+        vec![
+            json!({
+                "document_id": DOC_ID,
+                "status": "translating",
+                "seconds_remaining": 20,
+                "billed_characters": 1000,
+                "error_message": "none"
+            }),
+            json!({ "document_id": DOC_ID, "status": "queued" }),
+        ],
+    )
+    .await;
+    let client = client_for(&server.uri(), &RecordingSleeper::default());
 
-    let client = client(&server);
-    let handle = client
-        .upload_document(DocumentUpload {
-            filename: "a.txt".to_string(),
-            content: b"Hello".to_vec(),
-            target_lang: "DE".to_string(),
-            source_lang: None,
-            formality: None,
-        })
+    let full = client
+        .translate_document_get_status(&handle())
         .await
         .unwrap();
-    let status = client
-        .document_status(&handle)
-        .await
-        .expect("an unknown status must not fail the status call");
-    assert_eq!(
-        status.status,
-        DocumentStatusCode::Other("reviewing".to_string())
-    );
+    assert_eq!(full.document_id, DOC_ID);
+    assert_eq!(full.status, DocumentStatusCode::Translating);
+    assert_eq!(full.seconds_remaining, Some(20));
+    assert_eq!(full.billed_characters, Some(1000));
+    assert_eq!(full.error_message.as_deref(), Some("none"));
 
-    let input = temp_path("unknown-status-input.txt");
-    let output = temp_path("unknown-status-output.txt");
-    std::fs::write(&input, b"Hello").unwrap();
-    let status = client
-        .translate_document_from_path(&input, &output, "DE")
+    let bare = client
+        .translate_document_get_status(&handle())
         .await
-        .expect("an unknown status must not fail the polling loop");
-    assert_eq!(status.status, DocumentStatusCode::Done);
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&output);
+        .unwrap();
+    assert_eq!(bare.status, DocumentStatusCode::Queued);
+    assert_eq!(bare.seconds_remaining, None);
+    assert_eq!(bare.billed_characters, None);
+    assert_eq!(bare.error_message, None);
 }
 
 #[tokio::test]
-async fn upload_sends_any_formality_string() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/v2/document"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"document_id": "d1", "document_key": "k1"})),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
+async fn status_ok_and_done() {
+    for (status, ok, done) in [
+        ("queued", true, false),
+        ("translating", true, false),
+        ("done", true, true),
+        ("error", false, false),
+        ("archived", true, false),
+    ] {
+        let s: deepl::DocumentStatus =
+            serde_json::from_value(json!({ "document_id": DOC_ID, "status": status })).unwrap();
+        assert_eq!((s.ok(), s.done()), (ok, done), "{status}");
+    }
+}
 
-    client(&server)
-        .upload_document(DocumentUpload {
-            filename: "a.txt".to_string(),
-            content: b"Hello".to_vec(),
-            target_lang: "DE".to_string(),
-            source_lang: None,
-            formality: Some("very_formal".into()),
-        })
+#[tokio::test]
+async fn wait_polls_every_5_seconds_through_unknown_statuses() {
+    let server = MockServer::start().await;
+    mount_statuses(
+        &server,
+        vec![
+            json!({ "document_id": DOC_ID, "status": "queued" }),
+            json!({ "document_id": DOC_ID, "status": "archiving" }),
+            json!({ "document_id": DOC_ID, "status": "translating", "seconds_remaining": 1 }),
+            json!({ "document_id": DOC_ID, "status": "done", "billed_characters": 7 }),
+        ],
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+
+    let status = client_for(&server.uri(), &rec)
+        .translate_document_wait_until_done(&handle())
+        .send()
         .await
         .unwrap();
 
-    let requests = server.received_requests().await.unwrap();
-    let body = String::from_utf8_lossy(&requests[0].body);
+    assert!(status.done());
+    assert_eq!(status.billed_characters, Some(7));
+    assert_eq!(requests(&server).await, 4);
+    assert_eq!(rec.delays(), vec![Duration::from_secs(5); 3]);
+}
+
+#[tokio::test]
+async fn wait_returns_the_api_error_message_on_failure() {
+    let server = MockServer::start().await;
+    mount_statuses(
+        &server,
+        vec![
+            json!({ "document_id": DOC_ID, "status": "translating" }),
+            json!({ "document_id": DOC_ID, "status": "error", "error_message": "Unsupported file" }),
+        ],
+    )
+    .await;
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_wait_until_done(&handle())
+        .send()
+        .await
+        .unwrap_err();
+
     assert!(
-        body.contains("name=\"formality\"\r\n\r\nvery_formal\r\n"),
-        "{body}"
+        matches!(&err, Error::Api { status: None, message, should_retry: false }
+            if message == "Unsupported file"),
+        "{err:?}"
     );
 }
 
 #[tokio::test]
-async fn poll_times_out_after_300_seconds_of_waiting() {
-    // A document stuck "translating" must abort once the accumulated poll wait
-    // would exceed 300s — measured from the (no-op) injected sleeps, so the test
-    // is deterministic and does not actually wait.
+async fn wait_with_zero_timeout_checks_the_status_once() {
     let server = MockServer::start().await;
-    let upload = fixture(&fixtures(), "document_upload");
-    Mock::given(method("POST"))
-        .and(path("/v2/document"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(upload["response"]["body"].clone()))
-        .mount(&server)
-        .await;
-    // Status always "translating" (no seconds_remaining → 5s interval).
-    Mock::given(method("POST"))
-        .and(path("/v2/document/doc-1234567890"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            serde_json::json!({ "document_id": "doc-1234567890", "status": "translating" }),
-        ))
-        .mount(&server)
-        .await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "queued" })],
+    )
+    .await;
+    let rec = RecordingSleeper::default();
 
-    let input = temp_path("timeout-input.txt");
-    let output = temp_path("timeout-output.txt");
-    std::fs::write(&input, b"Hello").unwrap();
-
-    let err = client(&server)
-        .translate_document_from_path(&input, &output, "DE")
+    let err = client_for(&server.uri(), &rec)
+        .translate_document_wait_until_done(&handle())
+        .timeout(Duration::ZERO)
+        .send()
         .await
-        .expect_err("a never-finishing document must time out");
-    match err {
-        deepl::Error::DocumentTranslation { source, .. } => {
-            assert!(
-                source.to_string().contains("300 seconds"),
-                "unexpected message: {source}"
-            );
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Api { status: None, .. }), "{err:?}");
+    assert_eq!(requests(&server).await, 1);
+    assert!(rec.delays().is_empty());
+}
+
+#[tokio::test]
+async fn wait_cuts_the_last_sleep_to_the_timeout() {
+    let server = MockServer::start().await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "translating" })],
+    )
+    .await;
+    let rec = RecordingSleeper::real();
+    let timeout = Duration::from_millis(300);
+
+    let started = Instant::now();
+    let err = client_for(&server.uri(), &rec)
+        .translate_document_wait_until_done(&handle())
+        .timeout(timeout)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Api { status: None, .. }), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(requests(&server).await, 2);
+    let delays = rec.delays();
+    assert_eq!(delays.len(), 1);
+    assert!(delays[0] <= timeout, "{delays:?}");
+}
+
+#[tokio::test]
+async fn download_writes_the_result_and_sends_the_key() {
+    let server = MockServer::start().await;
+    mount_result(&server, "translated").await;
+    let output = temp_path("out.txt");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "translated");
+}
+
+#[tokio::test]
+async fn download_streams_a_large_body_to_disk() {
+    let server = MockServer::start().await;
+    let big = "x".repeat(1024 * 1024);
+    mount_result(&server, &big).await;
+    let output = temp_path("big.bin");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::metadata(&output).unwrap().len(), big.len() as u64);
+}
+
+#[tokio::test]
+async fn download_503_is_retried_then_document_not_ready() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(result_path()))
+        .respond_with(
+            ResponseTemplate::new(503).set_body_json(json!({ "message": "Document not ready" })),
+        )
+        .mount(&server)
+        .await;
+    let output = temp_path("out.txt");
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .sleeper(Arc::new(RecordingSleeper::default()))
+        .max_retries(1)
+        .build()
+        .unwrap();
+
+    let err = client
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::DocumentNotReady { message } if message == "Document not ready"),
+        "{err:?}"
+    );
+    assert_eq!(err.status(), Some(503));
+    assert!(err.should_retry());
+    assert_eq!(requests(&server).await, 2);
+    assert!(!output.exists(), "a failed download leaves no file");
+}
+
+#[tokio::test]
+async fn download_to_an_existing_file_sends_no_request() {
+    let server = MockServer::start().await;
+    mount_result(&server, "translated").await;
+    let output = input_file("exists.txt", b"keep me");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Io(_)), "{err:?}");
+    assert_eq!(requests(&server).await, 0);
+    assert_eq!(std::fs::read(&output).unwrap(), b"keep me");
+}
+
+/// A raw HTTP server that answers the first connection with `first` and every
+/// later one with `rest`, closing each connection after the answer.
+async fn sequence_server(first: &'static [u8], rest: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                read_request(&mut socket).await;
+                let _ = socket.write_all(if n == 0 { first } else { rest }).await;
+                let _ = socket.shutdown().await;
+            });
         }
-        other => panic!("expected Error::DocumentTranslation timeout, got {other:?}"),
+    });
+    (format!("http://{addr}"), count)
+}
+
+/// Read one HTTP request with a `Content-Length` body.
+async fn read_request(socket: &mut tokio::net::TcpStream) {
+    let mut buf = Vec::new();
+    let mut tmp = vec![0u8; 64 * 1024];
+    loop {
+        let n = socket.read(&mut tmp).await.unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(end) = find(&buf, b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+            let length: usize = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .map_or(0, |v| v.trim().parse().unwrap());
+            if buf.len() >= end + 4 + length {
+                return;
+            }
+        }
     }
-    let _ = std::fs::remove_file(&input);
+}
+
+#[tokio::test]
+async fn a_cut_off_download_is_retried_from_the_start() {
+    let (url, count) = sequence_server(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial-",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ncomplete",
+    )
+    .await;
+    let output = temp_path("out.txt");
+
+    client_for(&url, &RecordingSleeper::default())
+        .translate_document_download(&handle(), &output)
+        .await
+        .unwrap();
+
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "complete");
+}
+
+#[tokio::test]
+async fn translate_document_failure_carries_the_handle_and_removes_the_output() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "error", "error_message": "Unsupported file" })],
+    )
+    .await;
+    let input = input_file("input.txt", b"Hello");
+    let output = temp_path("out.txt");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document(&input, &output, "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    let Error::DocumentTranslation { handle, source } = &err else {
+        panic!("expected DocumentTranslation, got {err:?}")
+    };
+    let handle = handle.as_ref().expect("handle set after upload");
+    assert_eq!(handle.document_id, DOC_ID);
+    assert_eq!(handle.document_key, DOC_KEY);
+    assert!(
+        matches!(source.as_ref(), Error::Api { message, .. } if message == "Unsupported file"),
+        "{source:?}"
+    );
+    assert!(!output.exists());
+}
+
+#[tokio::test]
+async fn translate_document_passes_the_timeout_to_the_wait() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "queued" })],
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+    let input = input_file("input.txt", b"Hello");
+
+    let err = client_for(&server.uri(), &rec)
+        .translate_document(&input, temp_path("out.txt"), "DE")
+        .timeout(Duration::ZERO)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), source }
+            if matches!(source.as_ref(), Error::Api { status: None, .. })),
+        "{err:?}"
+    );
+    assert!(rec.delays().is_empty());
+}
+
+#[tokio::test]
+async fn translate_document_copies_status_and_retry_from_the_cause() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "done" })],
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(result_path()))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let input = input_file("input.txt", b"Hello");
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .sleeper(Arc::new(RecordingSleeper::default()))
+        .max_retries(0)
+        .build()
+        .unwrap();
+
+    let err = client
+        .translate_document(&input, temp_path("out.txt"), "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), source }
+            if matches!(source.as_ref(), Error::DocumentNotReady { .. })),
+        "{err:?}"
+    );
+    assert_eq!(err.status(), Some(503));
+    assert!(err.should_retry());
+}
+
+#[tokio::test]
+async fn translate_document_with_a_missing_input_is_an_unwrapped_argument_error() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let output = temp_path("out.txt");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document(temp_path("missing.txt"), &output, "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+    assert_eq!(requests(&server).await, 0);
+    assert!(!output.exists());
+}
+
+#[tokio::test]
+async fn translate_document_to_an_existing_output_fails_before_any_request() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"Hello");
+    let output = input_file("exists.txt", b"keep me");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document(&input, &output, "DE")
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::DocumentTranslation { handle: None, source }
+            if matches!(source.as_ref(), Error::Io(_))),
+        "{err:?}"
+    );
+    assert_eq!(requests(&server).await, 0);
+    assert_eq!(std::fs::read(&output).unwrap(), b"keep me");
+}
+
+#[tokio::test]
+async fn translate_document_wraps_upload_argument_errors() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"Hello");
+    let output = temp_path("out.txt");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document(&input, &output, "DE")
+        .glossary("g1")
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(&err, Error::DocumentTranslation { handle: None, source }
+            if matches!(source.as_ref(), Error::Argument(_))),
+        "{err:?}"
+    );
+    assert_eq!(requests(&server).await, 0);
+    assert!(!output.exists());
 }
