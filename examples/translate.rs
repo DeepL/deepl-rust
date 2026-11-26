@@ -14,7 +14,7 @@ async fn main() -> Result<(), deepl::Error> {
     let client = DeepLClient::new(key)?;
 
     let results = client
-        .translate_text(["Hello, world!", "How are you?"], "DE")
+        .translate_texts(["Hello, world!", "How are you?"], "DE")
         .formality(Formality::More)
         .send()
         .await?;

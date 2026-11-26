@@ -147,10 +147,11 @@ pub struct TextResult {
     /// The source language DeepL detected for the input.
     #[serde(rename = "detected_source_language")]
     pub detected_source_lang: String,
-    /// Characters billed for this translation. Present only when the request
-    /// set `show_billed_characters`.
+    /// Characters billed for this translation. `translate_text` always
+    /// requests it; if a request turns it off through `extra_body_parameters`,
+    /// it reads as `0`.
     #[serde(default)]
-    pub billed_characters: Option<u64>,
+    pub billed_characters: u64,
     /// Which model produced the translation. Present only when the request set
     /// `model_type`.
     #[serde(default)]
@@ -531,4 +532,63 @@ impl<'de> Deserialize<'de> for Usage {
             team_document: usage_detail(w.team_document_count, w.team_document_limit),
         })
     }
+}
+
+macro_rules! resource_ref {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident;
+        $( $resource:ty => $field:ident ),*
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name(pub(crate) String);
+
+        impl From<&str> for $name {
+            fn from(id: &str) -> Self {
+                Self(id.to_string())
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(id: String) -> Self {
+                Self(id)
+            }
+        }
+
+        $(
+            impl From<&$resource> for $name {
+                fn from(resource: &$resource) -> Self {
+                    Self(resource.$field.clone())
+                }
+            }
+        )*
+    };
+}
+
+resource_ref! {
+    /// A multilingual glossary, by ID or as a [`Glossary`]. Options that take
+    /// one accept `impl Into<MultilingualGlossaryRef>`.
+    pub struct MultilingualGlossaryRef;
+    Glossary => glossary_id
+}
+
+resource_ref! {
+    /// A style rule list, by ID or as a [`StyleRule`]. Options that take one
+    /// accept `impl Into<StyleRuleRef>`.
+    pub struct StyleRuleRef;
+    StyleRule => style_id
+}
+
+resource_ref! {
+    /// A style profile, by ID. Options that take one accept
+    /// `impl Into<StyleProfileRef>`.
+    pub struct StyleProfileRef;
+}
+
+resource_ref! {
+    /// A translation memory, by ID or as a [`TranslationMemory`]. Options that
+    /// take one accept `impl Into<TranslationMemoryRef>`.
+    pub struct TranslationMemoryRef;
+    TranslationMemory => translation_memory_id
 }

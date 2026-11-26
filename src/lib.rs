@@ -10,8 +10,8 @@
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
 //! let client = deepl::DeepLClient::new("your-key:fx")?; // :fx => free endpoint
-//! let out = client.translate_text(["Hello, world!"], "DE").send().await?;
-//! println!("{}", out[0].text);
+//! let out = client.translate_text("Hello, world!", "DE").send().await?;
+//! println!("{}", out.text);
 //! # Ok(())
 //! # }
 //! ```
@@ -33,8 +33,9 @@ pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
     CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, EntriesFormat,
     Formality, Glossary, GlossaryDictionary, GlossaryDictionaryInfo, GlossaryLanguagePair,
-    Language, ModelType, SentenceSplittingMode, StyleRule, TagHandlingMode, TagHandlingVersion,
-    TextResult, TranslationMemory, Usage, UsageDetail, WriteResult, WritingStyle, WritingTone,
+    Language, ModelType, MultilingualGlossaryRef, SentenceSplittingMode, StyleProfileRef,
+    StyleRule, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslationMemory,
+    TranslationMemoryRef, Usage, UsageDetail, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

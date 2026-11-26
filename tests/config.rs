@@ -125,7 +125,7 @@ async fn caller_headers_do_not_replace_content_type() {
         .headers([("Content-Type", "text/plain")])
         .build()
         .unwrap();
-    client.translate_text(["Hello"], "DE").send().await.unwrap();
+    client.translate_text("Hello", "DE").send().await.unwrap();
 }
 
 #[tokio::test]
@@ -134,7 +134,7 @@ async fn extra_body_parameters_are_added_last_and_replace_sdk_fields() {
     Mock::given(method("POST"))
         .and(path("/v2/translate"))
         .and(body_json(json!({
-            "text": ["Hello"], "target_lang": "FR", "formality": null, "x_new": [1, 2]
+            "text": ["Hello"], "target_lang": "FR", "show_billed_characters": true, "formality": null, "x_new": [1, 2]
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "translations": [{ "detected_source_language": "EN", "text": "Bonjour" }]
@@ -147,7 +147,7 @@ async fn extra_body_parameters_are_added_last_and_replace_sdk_fields() {
         .build()
         .unwrap();
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .formality(deepl::Formality::More)
         .extra_body_parameters([
             ("target_lang", json!("FR")),
@@ -255,7 +255,7 @@ async fn caller_headers_do_not_replace_content_length_host_or_transfer_encoding(
         ])
         .build()
         .unwrap();
-    client.translate_text(["Hello"], "DE").send().await.unwrap();
+    client.translate_text("Hello", "DE").send().await.unwrap();
 
     let request = &server.received_requests().await.unwrap()[0];
     let body_len = request.body.len().to_string();

@@ -84,14 +84,13 @@ async fn live_translate_text_en_to_de() {
     let Some(client) = live_client() else { return };
 
     let out = client
-        .translate_text(["Hello, world!"], "DE")
+        .translate_text("Hello, world!", "DE")
         .send()
         .await
         .expect("live translation should succeed");
 
-    assert_eq!(out.len(), 1);
-    assert!(!out[0].text.is_empty());
-    eprintln!("live EN->DE: {:?}", out[0].text);
+    assert!(!out.text.is_empty());
+    eprintln!("live EN->DE: {:?}", out.text);
 }
 
 #[tokio::test]

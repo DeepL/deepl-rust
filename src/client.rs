@@ -1,4 +1,5 @@
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,9 +17,10 @@ use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper}
 use crate::types::{
     CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, Formality, Glossary,
     GlossaryDictionary, GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair,
-    GlossaryLanguagePairs, GlossaryList, Language, ModelType, RephraseResponse,
-    SentenceSplittingMode, StyleRule, StyleRuleList, TagHandlingMode, TagHandlingVersion,
-    TextResult, TranslateResponse, TranslationMemory, TranslationMemoryList, Usage, WriteResult,
+    GlossaryLanguagePairs, GlossaryList, Language, ModelType, MultilingualGlossaryRef,
+    RephraseResponse, SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList,
+    StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse,
+    TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage, WriteResult,
     WritingStyle, WritingTone,
 };
 
@@ -70,52 +72,42 @@ impl DeepLClient {
         DeepLClientBuilder::new(auth_key)
     }
 
-    /// Begin a translation request. `texts` and `target_lang` are required;
-    /// chain optional setters (e.g. [`TranslateText::formality`]) and finish
-    /// with [`TranslateText::send`].
+    /// Translate one text. `target_lang` is required; chain optional setters
+    /// (e.g. [`TranslateText::formality`]) and finish with
+    /// [`TranslateText::send`], which returns one [`TextResult`].
     ///
     /// ```no_run
     /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
-    /// let out = client.translate_text(["Hello"], "DE").send().await?;
+    /// let out = client.translate_text("Hello", "DE").send().await?;
+    /// println!("{}", out.text);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn translate_text(
+        &self,
+        text: impl Into<String>,
+        target_lang: impl Into<String>,
+    ) -> TranslateText<'_, TextResult> {
+        TranslateText::new(self, vec![text.into()], target_lang.into())
+    }
+
+    /// Translate several texts in one request. Like
+    /// [`translate_text`](Self::translate_text), but [`TranslateText::send`]
+    /// returns one [`TextResult`] per text, in input order.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let out = client.translate_texts(["Hello", "Goodbye"], "DE").send().await?;
     /// # let _ = out; Ok(())
     /// # }
     /// ```
-    pub fn translate_text<I, S>(
+    pub fn translate_texts<S: Into<String>>(
         &self,
-        texts: I,
+        texts: impl IntoIterator<Item = S>,
         target_lang: impl Into<String>,
-    ) -> TranslateText<'_>
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        TranslateText {
-            client: self,
-            req: TranslateRequest {
-                text: texts.into_iter().map(Into::into).collect(),
-                target_lang: target_lang.into(),
-                source_lang: None,
-                context: None,
-                formality: None,
-                model_type: None,
-                split_sentences: None,
-                preserve_formatting: None,
-                outline_detection: None,
-                glossary_id: None,
-                glossary_ids: Vec::new(),
-                style_id: None,
-                tag_handling: None,
-                tag_handling_version: None,
-                splitting_tags: Vec::new(),
-                non_splitting_tags: Vec::new(),
-                ignore_tags: Vec::new(),
-                translation_memory_id: None,
-                translation_memory_threshold: None,
-                custom_instructions: Vec::new(),
-                show_billed_characters: None,
-            },
-            extra: Map::new(),
-        }
+    ) -> TranslateText<'_, Vec<TextResult>> {
+        let texts = texts.into_iter().map(Into::into).collect();
+        TranslateText::new(self, texts, target_lang.into())
     }
 
     /// The source languages the API can translate from.
@@ -643,19 +635,52 @@ fn document_error(handle: &DocumentHandle, message: String) -> Error {
     }
 }
 
-/// A pending text-translation request. Add options with the chainable setters,
-/// then call [`send`](TranslateText::send).
-///
-/// New optional parameters are added as methods, keeping additions
-/// SemVer-compatible.
+/// A pending text-translation request from
+/// [`DeepLClient::translate_text`] or [`DeepLClient::translate_texts`]. Add
+/// options with the chainable setters, then call
+/// [`send`](TranslateText::send). `R` is what `send` returns: one
+/// [`TextResult`] or a `Vec` of them.
 #[must_use = "a translation is only performed when you call .send().await"]
-pub struct TranslateText<'a> {
+pub struct TranslateText<'a, R> {
     client: &'a DeepLClient,
     req: TranslateRequest,
     extra: Map<String, Value>,
+    output: PhantomData<R>,
 }
 
-impl TranslateText<'_> {
+impl<'a, R> TranslateText<'a, R> {
+    fn new(client: &'a DeepLClient, text: Vec<String>, target_lang: String) -> Self {
+        TranslateText {
+            client,
+            req: TranslateRequest {
+                text,
+                target_lang,
+                source_lang: None,
+                context: None,
+                formality: None,
+                model_type: None,
+                split_sentences: None,
+                preserve_formatting: None,
+                outline_detection: None,
+                glossary_id: None,
+                glossary_ids: Vec::new(),
+                style_id: None,
+                style_profile_id: None,
+                tag_handling: None,
+                tag_handling_version: None,
+                splitting_tags: Vec::new(),
+                non_splitting_tags: Vec::new(),
+                ignore_tags: Vec::new(),
+                translation_memory_id: None,
+                translation_memory_threshold: None,
+                custom_instructions: Vec::new(),
+                show_billed_characters: true,
+            },
+            extra: Map::new(),
+            output: PhantomData,
+        }
+    }
+
     /// Set the source language (otherwise DeepL auto-detects).
     pub fn source_lang(mut self, lang: impl Into<String>) -> Self {
         self.req.source_lang = Some(lang.into());
@@ -700,30 +725,34 @@ impl TranslateText<'_> {
         self
     }
 
-    /// Use a single glossary. Requires [`source_lang`](Self::source_lang) to be
-    /// set — DeepL rejects a glossary translation with an auto-detected source
-    /// (surfaced as [`Error::Api`]); mutually exclusive with
+    /// Use a glossary, by ID or as a [`Glossary`]. Requires
+    /// [`source_lang`](Self::source_lang). Cannot be combined with
     /// [`glossary_ids`](Self::glossary_ids).
-    pub fn glossary_id(mut self, id: impl Into<String>) -> Self {
-        self.req.glossary_id = Some(id.into());
+    pub fn glossary(mut self, glossary: impl Into<MultilingualGlossaryRef>) -> Self {
+        self.req.glossary_id = Some(glossary.into().0);
         self
     }
 
-    /// Use up to five glossaries. Requires [`source_lang`](Self::source_lang)
-    /// (see [`glossary_id`](Self::glossary_id)); mutually exclusive with
-    /// [`glossary_id`](Self::glossary_id).
-    pub fn glossary_ids<I, S>(mut self, ids: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.req.glossary_ids = ids.into_iter().map(Into::into).collect();
+    /// Use up to five glossaries, by ID or as [`Glossary`] values. Requires
+    /// [`source_lang`](Self::source_lang). Cannot be combined with
+    /// [`glossary`](Self::glossary).
+    pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
+        mut self,
+        glossaries: impl IntoIterator<Item = G>,
+    ) -> Self {
+        self.req.glossary_ids = glossaries.into_iter().map(|g| g.into().0).collect();
         self
     }
 
-    /// Apply a style rule list (the `style_id` parameter).
-    pub fn style_id(mut self, id: impl Into<String>) -> Self {
-        self.req.style_id = Some(id.into());
+    /// Apply a style rule list, by ID or as a [`StyleRule`].
+    pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
+        self.req.style_id = Some(style_rule.into().0);
+        self
+    }
+
+    /// Apply a style profile, by ID.
+    pub fn style_profile(mut self, style_profile: impl Into<StyleProfileRef>) -> Self {
+        self.req.style_profile_id = Some(style_profile.into().0);
         self
     }
 
@@ -739,14 +768,17 @@ impl TranslateText<'_> {
         self
     }
 
-    /// Use a translation memory by ID.
-    pub fn translation_memory_id(mut self, id: impl Into<String>) -> Self {
-        self.req.translation_memory_id = Some(id.into());
+    /// Use a translation memory, by ID or as a [`TranslationMemory`].
+    pub fn translation_memory(
+        mut self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+    ) -> Self {
+        self.req.translation_memory_id = Some(translation_memory.into().0);
         self
     }
 
     /// Minimum match percentage (0–100) for a translation-memory segment to
-    /// apply.
+    /// apply. Requires [`translation_memory`](Self::translation_memory).
     pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
         self.req.translation_memory_threshold = Some(threshold);
         self
@@ -793,12 +825,6 @@ impl TranslateText<'_> {
         self
     }
 
-    /// Request `billed_characters` in each [`TextResult`].
-    pub fn show_billed_characters(mut self, show: bool) -> Self {
-        self.req.show_billed_characters = Some(show);
-        self
-    }
-
     /// Extra body fields, added last; a field the SDK also sets is replaced.
     /// Values are sent as given, `null` included.
     pub fn extra_body_parameters<K: Into<String>>(
@@ -809,8 +835,8 @@ impl TranslateText<'_> {
         self
     }
 
-    /// Perform the translation.
-    pub async fn send(self) -> Result<Vec<TextResult>, Error> {
+    async fn send_request(self) -> Result<Vec<TextResult>, Error> {
+        self.req.check()?;
         let body: TranslateResponse = self
             .client
             .send_with_extra(
@@ -822,6 +848,40 @@ impl TranslateText<'_> {
             )
             .await?;
         Ok(body.translations)
+    }
+}
+
+impl TranslateText<'_, TextResult> {
+    /// Perform the translation.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if the text,
+    /// `target_lang` or `source_lang` is empty, if both `glossary` and
+    /// `glossary_ids` are set or `glossary_ids` has more than five entries, or
+    /// if `translation_memory_threshold` is set without `translation_memory`
+    /// or is above 100.
+    pub async fn send(self) -> Result<TextResult, Error> {
+        self.send_request()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Api {
+                status: Some(200),
+                message: "the response contains no translation".to_string(),
+                should_retry: false,
+            })
+    }
+}
+
+impl TranslateText<'_, Vec<TextResult>> {
+    /// Perform the translation; one [`TextResult`] per text, in input order.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if a text,
+    /// `target_lang` or `source_lang` is empty, if both `glossary` and
+    /// `glossary_ids` are set or `glossary_ids` has more than five entries, or
+    /// if `translation_memory_threshold` is set without `translation_memory`
+    /// or is above 100.
+    pub async fn send(self) -> Result<Vec<TextResult>, Error> {
+        self.send_request().await
     }
 }
 
@@ -998,6 +1058,8 @@ struct TranslateRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     style_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    style_profile_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tag_handling: Option<TagHandlingMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag_handling_version: Option<TagHandlingVersion>,
@@ -1013,8 +1075,37 @@ struct TranslateRequest {
     translation_memory_threshold: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     custom_instructions: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    show_billed_characters: Option<bool>,
+    show_billed_characters: bool,
+}
+
+impl TranslateRequest {
+    fn check(&self) -> Result<(), Error> {
+        let argument = |message: &str| Err(Error::Argument(message.to_string()));
+        if self.text.iter().any(String::is_empty) {
+            return argument("text must not be empty");
+        }
+        if self.target_lang.is_empty() {
+            return argument("target_lang must not be empty");
+        }
+        if self.source_lang.as_deref() == Some("") {
+            return argument("source_lang must not be empty");
+        }
+        if self.glossary_id.is_some() && !self.glossary_ids.is_empty() {
+            return argument("glossary and glossary_ids cannot be used together");
+        }
+        if self.glossary_ids.len() > 5 {
+            return argument("glossary_ids supports at most 5 glossaries");
+        }
+        if let Some(threshold) = self.translation_memory_threshold {
+            if self.translation_memory_id.is_none() {
+                return argument("translation_memory_threshold requires translation_memory");
+            }
+            if threshold > 100 {
+                return argument("translation_memory_threshold must be between 0 and 100");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Body of `POST /v3/glossaries`.
