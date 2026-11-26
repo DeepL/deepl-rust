@@ -9,7 +9,10 @@
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 
-use deepl::{DeepLClient, DocumentStatusCode, MultilingualGlossaryDictionaryEntries};
+use deepl::{
+    DeepLClient, DocumentStatusCode, LanguageInclude, LanguageResourceName,
+    MultilingualGlossaryDictionaryEntries,
+};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
 fn live_client() -> Option<DeepLClient> {
@@ -91,6 +94,33 @@ async fn live_translate_text_en_to_de() {
 
     assert!(!out.text.is_empty());
     eprintln!("live EN->DE: {:?}", out.text);
+}
+
+#[tokio::test]
+async fn live_language_resources_and_languages_for_resource() {
+    let Some(client) = live_client() else { return };
+
+    let resources = client
+        .get_language_resources()
+        .await
+        .expect("language resources should parse");
+    assert!(resources
+        .iter()
+        .any(|r| r.name == LanguageResourceName::TranslateText));
+
+    let langs = client
+        .get_languages_for_resource(LanguageResourceName::TranslateText)
+        .include([LanguageInclude::Beta])
+        .send()
+        .await
+        .expect("languages for a resource should parse");
+    assert!(langs.iter().any(|l| l.usable_as_source));
+    assert!(langs.iter().any(|l| l.usable_as_target));
+    eprintln!(
+        "live: {} resources, {} translate_text languages",
+        resources.len(),
+        langs.len()
+    );
 }
 
 #[tokio::test]

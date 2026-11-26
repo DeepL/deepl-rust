@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -171,35 +173,126 @@ pub(crate) struct TranslateResponse {
     pub translations: Vec<TextResult>,
 }
 
-/// A language supported by the API, as returned by `GET /v2/languages`.
-///
-/// `supports_formality` is only meaningful for target languages; it is absent
-/// (and so deserializes to `false`) on source languages.
-#[derive(Debug, Clone, Deserialize)]
+/// A language for text translation, from
+/// [`get_source_languages`](crate::DeepLClient::get_source_languages) or
+/// [`get_target_languages`](crate::DeepLClient::get_target_languages).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Language {
-    /// The language code (e.g. `"EN"`, `"DE"`, `"PT-BR"`).
-    #[serde(rename = "language")]
+    /// The language code in upper case (e.g. `"EN"`, `"DE"`, `"PT-BR"`).
     pub code: String,
-    /// The human-readable language name (e.g. `"English"`).
+    /// The language name in English (e.g. `"English"`).
     pub name: String,
-    /// Whether the target language honors the `formality` option.
-    #[serde(default)]
-    pub supports_formality: bool,
+    /// Whether the target language supports the `formality` option. `None` on
+    /// source languages.
+    pub supports_formality: Option<bool>,
 }
 
 /// One source/target language pair supported for glossaries, from
-/// `GET /v2/glossary-language-pairs`.
-#[derive(Debug, Clone, Deserialize)]
+/// [`get_glossary_languages`](crate::DeepLClient::get_glossary_languages).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlossaryLanguagePair {
-    /// The glossary's source language code.
+    /// The glossary's source language code, in upper case.
     pub source_lang: String,
-    /// The glossary's target language code.
+    /// The glossary's target language code, in upper case.
     pub target_lang: String,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct GlossaryLanguagePairs {
-    pub supported_languages: Vec<GlossaryLanguagePair>,
+open_enum! {
+    /// A DeepL API resource that languages can be queried for (the `resource`
+    /// argument of
+    /// [`get_languages_for_resource`](crate::DeepLClient::get_languages_for_resource)),
+    /// and in [`LanguageResource::name`].
+    pub enum LanguageResourceName {
+        /// Text translation.
+        TranslateText => "translate_text",
+        /// Document translation.
+        TranslateDocument => "translate_document",
+        /// Glossaries.
+        Glossary => "glossary",
+        /// Voice.
+        Voice => "voice",
+        /// Write (rephrase and correct).
+        Write => "write",
+        /// Style rules.
+        StyleRules => "style_rules",
+        /// Translation memories.
+        TranslationMemory => "translation_memory",
+    }
+}
+
+open_enum! {
+    /// Languages and features to include in addition to stable ones (the
+    /// `include` option of
+    /// [`get_languages_for_resource`](crate::DeepLClient::get_languages_for_resource)).
+    pub enum LanguageInclude {
+        /// Languages and features in beta.
+        Beta => "beta",
+        /// Features that rely on third-party service providers.
+        External => "external",
+    }
+}
+
+/// A feature of a [`LanguageResource`], and which side of a language pair
+/// must support it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ResourceFeature {
+    /// The feature name, matching the keys of [`LanguageSupport::features`].
+    pub name: String,
+    /// Whether the source language must support the feature. `false` when the
+    /// API omits it.
+    #[serde(default)]
+    pub needs_source_support: bool,
+    /// Whether the target language must support the feature. `false` when the
+    /// API omits it.
+    #[serde(default)]
+    pub needs_target_support: bool,
+}
+
+/// A DeepL API resource and its features, from
+/// [`get_language_resources`](crate::DeepLClient::get_language_resources).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LanguageResource {
+    /// The resource name.
+    pub name: LanguageResourceName,
+    /// The resource's features, keyed by feature name.
+    #[serde(deserialize_with = "features_by_name")]
+    pub features: HashMap<String, ResourceFeature>,
+}
+
+fn features_by_name<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HashMap<String, ResourceFeature>, D::Error> {
+    let list = Vec::<ResourceFeature>::deserialize(deserializer)?;
+    Ok(list.into_iter().map(|f| (f.name.clone(), f)).collect())
+}
+
+/// Support of one feature by a [`LanguageSupport`] language.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LanguageFeature {
+    /// The feature's availability for this language (e.g. `"stable"`,
+    /// `"beta"`).
+    pub status: String,
+}
+
+/// A language supported by a resource, from
+/// [`get_languages_for_resource`](crate::DeepLClient::get_languages_for_resource).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LanguageSupport {
+    /// The language code as the API returns it (BCP 47, e.g. `"de"`,
+    /// `"en-US"`).
+    #[serde(rename = "lang")]
+    pub code: String,
+    /// The language name in English.
+    pub name: String,
+    /// The language's availability (e.g. `"stable"`, `"beta"`).
+    pub status: String,
+    /// Whether the language can be the source language of the resource.
+    pub usable_as_source: bool,
+    /// Whether the language can be the target language of the resource.
+    pub usable_as_target: bool,
+    /// The features the language supports with the resource, keyed by feature
+    /// name.
+    pub features: HashMap<String, LanguageFeature>,
 }
 
 /// Source/target term pairs of one glossary dictionary, in insertion order.

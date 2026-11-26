@@ -100,6 +100,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Glossary, style rule, custom instruction and document ids are
   percent-encoded in URL paths (a space is `%20`).
 - A document download cut off mid-body is retried from the start.
+- **Breaking:** `get_source_languages` and `get_target_languages` read
+  `GET /v3/languages?resource=translate_text`. Codes stay in upper case.
+  `Language::supports_formality` is an `Option<bool>`: `None` on source
+  languages instead of `false`.
+- **Breaking:** `get_glossary_language_pairs` is now `get_glossary_languages`
+  and reads `GET /v3/languages?resource=glossary`. Language codes are in upper
+  case.
+- Query values are percent-encoded with a space as `%20`.
 
 ### Removed
 
@@ -147,6 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DocumentStatus::ok()` and `DocumentStatus::done()`.
 - `Error::DocumentNotReady`: HTTP 503 on a document download, after retries.
 - `is_free_account_auth_key`.
+- `get_language_resources`, returning `LanguageResource` with
+  `ResourceFeature`s.
+- `get_languages_for_resource` with the `include` option, returning
+  `LanguageSupport` with `LanguageFeature`s; `LanguageResourceName` and
+  `LanguageInclude` are open enums.
 - Async-first `DeepL` client with builder, Free/Pro endpoint auto-detection
   from the `:fx` key suffix, and `translate_text`.
 - Read endpoints: `get_source_languages` / `get_target_languages` (typed

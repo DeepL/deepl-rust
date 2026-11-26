@@ -198,16 +198,48 @@ that cannot be read or an output that cannot be created.
 ### Languages and usage
 
 ```rust
+use deepl::{LanguageInclude, LanguageResourceName};
+
 let targets = client.get_target_languages().await?;
 for lang in &targets {
-    println!("{} ({}) formality={}", lang.code, lang.name, lang.supports_formality);
+    // supports_formality is Some(..) on target languages, None on source languages
+    println!("{} ({}) formality={:?}", lang.code, lang.name, lang.supports_formality);
 }
+
+let pairs = client.get_glossary_languages().await?; // e.g. DE -> EN
+
+let resources = client.get_language_resources().await?;
+for resource in &resources {
+    println!("{}: {:?}", resource.name, resource.features.keys());
+}
+
+let write_langs = client
+    .get_languages_for_resource(LanguageResourceName::Write)
+    .include([LanguageInclude::Beta])
+    .send()
+    .await?;
 
 let usage = client.get_usage().await?;
 if usage.any_limit_reached() {
     eprintln!("a usage limit has been reached this billing period");
 }
 ```
+
+- `get_source_languages` and `get_target_languages` return the languages for
+  text translation as `Language`, with codes in upper case (`"EN-GB"`).
+  `supports_formality` is `None` on source languages.
+- `get_glossary_languages` returns the source/target pairs usable in a
+  glossary dictionary, codes in upper case.
+- `get_language_resources` returns each API resource (`translate_text`,
+  `write`, …) with its features, keyed by name, and whether a feature needs
+  support from the source or the target language.
+- `get_languages_for_resource(resource)` returns the languages of one resource
+  as `LanguageSupport`, with the codes as the API sends them (`"en-GB"`), their
+  status and features. `resource` is a `LanguageResourceName` or any string.
+  Option: `include(..)`, `LanguageInclude::Beta` and/or
+  `LanguageInclude::External` (or any string), to include beta languages and
+  features or features that rely on third-party providers. `send()` returns
+  `Error::Argument` without sending a request if `resource` is empty.
 
 ### Improving text (write/rephrase)
 
