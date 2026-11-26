@@ -3,7 +3,7 @@
 //! Currently supports client construction with Free/Pro endpoint
 //! auto-detection, text translation with the full option set (formality, model,
 //! tag handling, glossary, style, …), the read endpoints (languages, usage,
-//! glossary language pairs), document translation, multilingual (v3) glossary
+//! glossary language pairs), document translation, multilingual glossary
 //! management, text improvement (write/rephrase), style rule lists, and listing
 //! translation memories.
 //!
@@ -25,15 +25,20 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CreateStyleRule, DeepLClient, DeepLClientBuilder, NewCustomInstruction, RephraseText,
-    TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
+    CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleRule, DeepLClient,
+    DeepLClientBuilder, NewCustomInstruction, RephraseText, ReplaceMultilingualGlossaryDictionary,
+    ReplaceMultilingualGlossaryDictionaryFromCsv, TranslateDocument, TranslateDocumentUpload,
+    TranslateDocumentWaitUntilDone, TranslateText, UpdateMultilingualGlossary,
+    UpdateMultilingualGlossaryDictionary, UpdateMultilingualGlossaryDictionaryFromCsv,
+    UpdateMultilingualGlossaryName,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
-    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, EntriesFormat,
-    Formality, Glossary, GlossaryDictionary, GlossaryDictionaryInfo, GlossaryLanguagePair,
-    Language, ModelType, MultilingualGlossaryRef, SentenceSplittingMode, StyleProfileRef,
+    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, Formality,
+    GlossaryEntries, GlossaryLanguagePair, Language, ModelType,
+    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    MultilingualGlossaryInfo, MultilingualGlossaryRef, SentenceSplittingMode, StyleProfileRef,
     StyleRule, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslationMemory,
     TranslationMemoryRef, Usage, UsageDetail, WriteResult, WritingStyle, WritingTone,
 };

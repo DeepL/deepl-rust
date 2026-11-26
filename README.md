@@ -78,7 +78,7 @@ let result = client
     .source_lang("EN")
     .formality(Formality::PreferMore)
     .tag_handling(TagHandlingMode::Html)
-    .glossary(&glossary)          // a glossary ID or a `Glossary`
+    .glossary(&glossary)          // a glossary ID or a `MultilingualGlossaryInfo`
     .style_rule("style-rule-id")  // a style rule ID or a `StyleRule`
     .send()
     .await?;
@@ -89,7 +89,7 @@ let result = client
   `preserve_formatting(..)`, `custom_instructions(..)`.
 - `tag_handling(..)`, `tag_handling_version(..)`, `outline_detection(..)`,
   `splitting_tags(..)`, `non_splitting_tags(..)`, `ignore_tags(..)`.
-- `glossary(..)`: a glossary, as its ID or a `Glossary`. `glossary_ids(..)`:
+- `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
   up to five of them. Use one or the other; both need `source_lang`.
 - `style_rule(..)`: a style rule list, as its ID or a `StyleRule`.
 - `style_profile(..)`: a style profile, by ID.
@@ -175,7 +175,7 @@ Options of `translate_document` and `translate_document_upload`:
 - `source_lang(..)`: the source language; unset, the API detects it.
   Required with a glossary.
 - `formality(..)`.
-- `glossary(..)`: a glossary, as its ID or a `Glossary`. `glossary_ids(..)`:
+- `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
   up to five of them. Use one or the other.
 - `style_rule(..)`, `style_profile(..)`, `translation_memory(..)` and
   `translation_memory_threshold(..)`, as for text translation.
@@ -225,35 +225,76 @@ println!("{}", improved[0].text);
 
 ### Glossaries
 
-Glossaries are multilingual (v3): one glossary holds a dictionary per language
-direction, each supplied as TSV or CSV.
+Glossaries are multilingual: one glossary holds a dictionary per language
+pair. A dictionary's entries are `GlossaryEntries`, built from
+source/target pairs or parsed from TSV with `GlossaryEntries::from_tsv`; the
+`*_from_csv` variants take CSV content (`source,target` per line) instead.
 
 ```rust
-use deepl::{EntriesFormat, GlossaryDictionary};
+use deepl::{GlossaryEntries, MultilingualGlossaryDictionaryEntries};
 
 let glossary = client
-    .create_glossary(
+    .create_multilingual_glossary(
         "My Glossary",
-        vec![GlossaryDictionary {
-            source_lang: "en".into(),
-            target_lang: "de".into(),
-            entries: "Hello\tGuten Tag".into(),
-            entries_format: EntriesFormat::Tsv,
-        }],
+        [MultilingualGlossaryDictionaryEntries::new("en", "de", [("Hello", "Guten Tag")])],
     )
+    .send()
     .await?;
 
-let entries = client.get_glossary_entries(&glossary.glossary_id, "en", "de").await?;
-println!("{}", entries.entries);
+// Merge entries into a dictionary (created if missing), or replace them.
+let entries = GlossaryEntries::from_tsv("Goodbye\tTschüss")?;
+client
+    .update_multilingual_glossary_dictionary(
+        &glossary,
+        MultilingualGlossaryDictionaryEntries::new("en", "de", entries),
+    )
+    .send()
+    .await?;
+client
+    .replace_multilingual_glossary_dictionary_from_csv(&glossary, "en", "fr", "Hello,Bonjour")
+    .send()
+    .await?;
 
-client.delete_glossary(&glossary.glossary_id).await?;
+let dictionary = client
+    .get_multilingual_glossary_dictionary_entries(&glossary, "en", "de")
+    .await?;
+for (source, target) in dictionary.entries.iter() {
+    println!("{source} -> {target}");
+}
+
+client.delete_multilingual_glossary(&glossary).await?;
 ```
+
+Methods that address a glossary take its ID or a `MultilingualGlossaryInfo`.
+
+| Method | Returns |
+|---|---|
+| `create_multilingual_glossary(name, dictionaries)` | `MultilingualGlossaryInfo` |
+| `create_multilingual_glossary_from_csv(name, source_lang, target_lang, csv)` | `MultilingualGlossaryInfo` |
+| `list_multilingual_glossaries()` | `Vec<MultilingualGlossaryInfo>` |
+| `get_multilingual_glossary(glossary)` | `MultilingualGlossaryInfo` |
+| `update_multilingual_glossary(glossary)` with `name(..)` and `dictionaries(..)`; only what is set is sent | `MultilingualGlossaryInfo` |
+| `update_multilingual_glossary_name(glossary, name)` | `MultilingualGlossaryInfo` |
+| `update_multilingual_glossary_dictionary(glossary, dictionary)`: merges the entries | `MultilingualGlossaryInfo` |
+| `update_multilingual_glossary_dictionary_from_csv(glossary, source_lang, target_lang, csv)` | `MultilingualGlossaryInfo` |
+| `replace_multilingual_glossary_dictionary(glossary, dictionary)`: replaces the entries | `MultilingualGlossaryDictionaryInfo` |
+| `replace_multilingual_glossary_dictionary_from_csv(glossary, source_lang, target_lang, csv)` | `MultilingualGlossaryDictionaryInfo` |
+| `get_multilingual_glossary_dictionary_entries(glossary, source_lang, target_lang)` | `MultilingualGlossaryDictionaryEntries`; `Error::NotFound` if the glossary has no such dictionary |
+| `delete_multilingual_glossary_dictionary(glossary, source_lang, target_lang)` | `()` |
+| `delete_multilingual_glossary(glossary)` | `()` |
+
+The create, update and replace methods return builders: finish them with
+`.send().await`; each has `extra_body_parameters(..)`. They return
+`Error::Argument` without sending a request for an empty glossary ID, name,
+language code or CSV content, a dictionary without entries, and an invalid
+term: each term is trimmed, and must then be non-empty and free of control
+characters (C0, C1, U+2028, U+2029).
 
 ### Enum values
 
 `Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
-`TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode` and
-`EntriesFormat` are open: each has an `Other(String)` variant for values this
+`TagHandlingVersion`, `WritingStyle`, `WritingTone` and `DocumentStatusCode`
+are open: each has an `Other(String)` variant for values this
 version of the crate does not know. A new value in an API response lands in
 `Other` instead of failing the call. Option setters take the enum or any
 string, which is sent as given:
@@ -352,7 +393,8 @@ and error answers from a proxy are never retried. The first wait is 1 s; each
 next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 `Retry-After` headers are ignored.
 
-Calls that create a resource (`create_glossary`, `create_style_rule`,
+Calls that create a resource (`create_multilingual_glossary`,
+`create_multilingual_glossary_from_csv`, `create_style_rule`,
 `add_custom_instruction`, `translate_document_upload`) are retried only when the request
 was not sent: on HTTP 429 and on failures before the request was written
 (including a proxy that closes the connection before answering). For these

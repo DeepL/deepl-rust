@@ -70,6 +70,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the future is dropped (also for `translate_document_download`).
 - **Breaking:** `DocumentStatus` has `document_id`; `seconds_remaining` is an
   `Option<u32>`.
+- **Breaking:** multilingual glossary methods follow the names of the other
+  DeepL SDKs: `create_glossary` is now `create_multilingual_glossary`,
+  `list_glossaries` is `list_multilingual_glossaries`, `get_glossary` is
+  `get_multilingual_glossary`, `rename_glossary` is
+  `update_multilingual_glossary_name`, `get_glossary_entries` is
+  `get_multilingual_glossary_dictionary_entries`,
+  `replace_glossary_dictionary` is `replace_multilingual_glossary_dictionary`,
+  `delete_glossary_dictionary` is `delete_multilingual_glossary_dictionary`
+  and `delete_glossary` is `delete_multilingual_glossary`. They take the
+  glossary as its ID or a `MultilingualGlossaryInfo`. The create, rename and
+  replace methods return request builders.
+- **Breaking:** `Glossary` is now `MultilingualGlossaryInfo`,
+  `GlossaryDictionaryInfo` is `MultilingualGlossaryDictionaryInfo` and
+  `GlossaryDictionary` is `MultilingualGlossaryDictionaryEntries`, whose
+  `entries` are `GlossaryEntries` instead of a TSV or CSV string.
+  `MultilingualGlossaryInfo::creation_time` is a `chrono::DateTime<Utc>` and
+  `MultilingualGlossaryDictionaryInfo::entry_count` a `u32`.
+- **Breaking:** the glossary methods return `Error::Argument` without sending
+  a request for an empty glossary ID, name, language code or CSV content, no
+  dictionaries, a dictionary without entries, and a term that is empty after
+  trimming or contains a control character. Terms are sent trimmed.
+- **Breaking:** `get_multilingual_glossary_dictionary_entries` returns
+  `Error::NotFound` when the response holds no dictionary.
 - The per-attempt timeout no longer cuts a document transfer that still
   moves: a download restarts it with each chunk received, and an upload gets
   time for its send buffers to drain at 16 KiB/s after the last chunk the
@@ -83,6 +106,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `upload_document`, `DocumentUpload`, `document_status`,
   `download_document` and `translate_document_from_path`; see the new
   document methods.
+- **Breaking:** `EntriesFormat`; dictionaries are sent as TSV, and the
+  `*_from_csv` methods send CSV.
 - **Breaking:** `DeepLBuilder::user_agent`; set a `User-Agent` with `headers`.
 - **Breaking:** `TranslateText::show_billed_characters`; billed characters are
   always requested.
@@ -93,6 +118,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `update_multilingual_glossary` with `name` and `dictionaries`, which
+  changes the name and merges entries into dictionaries in one request.
+- `update_multilingual_glossary_dictionary`, to merge entries into one
+  dictionary.
+- `create_multilingual_glossary_from_csv`,
+  `update_multilingual_glossary_dictionary_from_csv` and
+  `replace_multilingual_glossary_dictionary_from_csv`, which take the entries
+  as CSV.
+- `GlossaryEntries`, with `from_tsv` and `to_tsv`.
+- `extra_body_parameters` on every glossary create, update and replace
+  builder.
 - `translate_texts`, to translate a list of texts in one request.
 - `TranslateText::style_profile`, to translate with a style profile.
 - `MultilingualGlossaryRef`, `StyleRuleRef`, `StyleProfileRef` and

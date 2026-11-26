@@ -4,7 +4,7 @@
 //! DEEPL_AUTH_KEY=your-key:fx cargo run --example glossary
 //! ```
 
-use deepl::{DeepLClient, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, MultilingualGlossaryDictionaryEntries};
 
 #[tokio::main]
 async fn main() -> Result<(), deepl::Error> {
@@ -12,24 +12,26 @@ async fn main() -> Result<(), deepl::Error> {
     let client = DeepLClient::new(key)?;
 
     let glossary = client
-        .create_glossary(
+        .create_multilingual_glossary(
             "Example glossary",
-            vec![GlossaryDictionary {
-                source_lang: "en".to_string(),
-                target_lang: "de".to_string(),
-                entries: "Hello\tGuten Tag".to_string(),
-                entries_format: EntriesFormat::Tsv,
-            }],
+            [MultilingualGlossaryDictionaryEntries::new(
+                "en",
+                "de",
+                [("Hello", "Guten Tag")],
+            )],
         )
+        .send()
         .await?;
     println!("created {} ({})", glossary.name, glossary.glossary_id);
 
-    let entries = client
-        .get_glossary_entries(&glossary.glossary_id, "en", "de")
+    let dictionary = client
+        .get_multilingual_glossary_dictionary_entries(&glossary, "en", "de")
         .await?;
-    println!("entries:\n{}", entries.entries);
+    for (source, target) in dictionary.entries.iter() {
+        println!("{source} -> {target}");
+    }
 
-    client.delete_glossary(&glossary.glossary_id).await?;
+    client.delete_multilingual_glossary(&glossary).await?;
     println!("deleted");
 
     Ok(())

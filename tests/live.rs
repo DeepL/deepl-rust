@@ -9,7 +9,7 @@
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 
-use deepl::{DeepLClient, DocumentStatusCode, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, DocumentStatusCode, MultilingualGlossaryDictionaryEntries};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
 fn live_client() -> Option<DeepLClient> {
@@ -123,47 +123,117 @@ async fn live_document_round_trip_en_to_de() {
 }
 
 #[tokio::test]
-async fn live_glossary_crud_en_de() {
+async fn live_multilingual_glossary_flow() {
     let Some(client) = live_client() else { return };
 
-    let dictionary = GlossaryDictionary {
-        source_lang: "en".to_string(),
-        target_lang: "de".to_string(),
-        entries: "Hello\tGuten Tag".to_string(),
-        entries_format: EntriesFormat::Tsv,
-    };
-
-    // Create.
     let created = client
-        .create_glossary(unique_name("glossary"), vec![dictionary])
+        .create_multilingual_glossary(
+            unique_name("glossary"),
+            [MultilingualGlossaryDictionaryEntries::new(
+                "en",
+                "de",
+                [("Hello", "Guten Tag")],
+            )],
+        )
+        .send()
         .await
         .expect("live glossary create should succeed");
-    assert!(!created.glossary_id.is_empty());
-    assert!(created.name.starts_with("sdktest-rust-"));
-    eprintln!("live glossary created: {}", created.glossary_id);
+    let from_csv = client
+        .create_multilingual_glossary_from_csv(
+            unique_name("glossaryCsv"),
+            "en",
+            "fr",
+            "Hello,Bonjour\n",
+        )
+        .send()
+        .await
+        .expect("live glossary create from CSV should succeed");
+    eprintln!(
+        "live glossaries created: {} {}",
+        created.glossary_id, from_csv.glossary_id
+    );
 
-    // Get + list see it, then delete it — wrapped so cleanup always runs.
-    let result = async {
-        let fetched = client.get_glossary(&created.glossary_id).await?;
-        assert_eq!(fetched.glossary_id, created.glossary_id);
+    // Wrapped in a task so the deletes below run even if an assertion panics.
+    let (c, g, g_csv) = (client.clone(), created.clone(), from_csv.clone());
+    let outcome = tokio::spawn(async move {
+        assert_eq!(g_csv.dictionaries[0].entry_count, 1);
 
-        let entries = client
-            .get_glossary_entries(&created.glossary_id, "en", "de")
-            .await?;
-        assert!(entries.entries.contains("Hello"));
+        let fetched = c.get_multilingual_glossary(&g).await.unwrap();
+        assert_eq!(fetched.glossary_id, g.glossary_id);
+        let all = c.list_multilingual_glossaries().await.unwrap();
+        assert!(all.iter().any(|x| x.glossary_id == g.glossary_id));
 
-        let all = client.list_glossaries().await?;
-        assert!(all.iter().any(|g| g.glossary_id == created.glossary_id));
-        Ok::<(), deepl::Error>(())
-    }
+        let new_name = unique_name("glossaryRenamed");
+        let renamed = c
+            .update_multilingual_glossary_name(&g, new_name.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, new_name);
+
+        let merged = c
+            .update_multilingual_glossary_dictionary(
+                &g,
+                MultilingualGlossaryDictionaryEntries::new("en", "de", [("Goodbye", "Tschüss")]),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(merged.dictionaries[0].entry_count, 2);
+
+        let updated = c
+            .update_multilingual_glossary(&g)
+            .dictionaries([MultilingualGlossaryDictionaryEntries::new(
+                "de",
+                "en",
+                [("Hallo", "Hello")],
+            )])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(updated.dictionaries.len(), 2);
+
+        let with_csv = c
+            .update_multilingual_glossary_dictionary_from_csv(&g, "en", "fr", "Hello,Bonjour")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(with_csv.dictionaries.len(), 3);
+
+        let replaced = c
+            .replace_multilingual_glossary_dictionary(
+                &g,
+                MultilingualGlossaryDictionaryEntries::new("en", "de", [("Thanks", "Danke")]),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replaced.entry_count, 1);
+
+        let replaced_csv = c
+            .replace_multilingual_glossary_dictionary_from_csv(&g, "en", "fr", "Yes,Oui\nNo,Non")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replaced_csv.entry_count, 2);
+
+        let entries = c
+            .get_multilingual_glossary_dictionary_entries(&g, "en", "de")
+            .await
+            .unwrap();
+        assert_eq!(entries.entries.get("Thanks"), Some("Danke"));
+
+        c.delete_multilingual_glossary_dictionary(&g, "en", "fr")
+            .await
+            .unwrap();
+        let after = c.get_multilingual_glossary(&g).await.unwrap();
+        assert_eq!(after.dictionaries.len(), 2);
+    })
     .await;
 
-    client
-        .delete_glossary(&created.glossary_id)
-        .await
-        .expect("live glossary cleanup (delete) should succeed");
-
-    result.expect("live glossary get/entries/list assertions should hold");
+    let _ = client.delete_multilingual_glossary(&created).await;
+    let _ = client.delete_multilingual_glossary(&from_csv).await;
+    outcome.expect("live glossary flow assertions should hold");
 }
 
 #[tokio::test]
