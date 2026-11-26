@@ -171,8 +171,7 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 This project follows TDD, [Conventional Commits][conv], and [Keep a
-Changelog][kac]. See [CONTRIBUTING.md](CONTRIBUTING.md) and
-[CLAUDE.md](CLAUDE.md).
+Changelog][kac]. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
