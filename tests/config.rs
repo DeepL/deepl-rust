@@ -233,3 +233,42 @@ fn is_free_account_auth_key_checks_the_fx_suffix() {
     assert!(!is_free_account_auth_key("abc:fx:x"));
     assert!(is_free_account_auth_key(" abc:fx \n"));
 }
+
+#[tokio::test]
+async fn caller_headers_do_not_replace_content_length_host_or_transfer_encoding() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/translate"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "translations": [{ "detected_source_language": "EN", "text": "Hallo" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = DeepLClient::builder("k:fx")
+        .server_url(server.uri())
+        .max_retries(0)
+        .headers([
+            ("Content-Length", "999"),
+            ("Host", "other.example"),
+            ("Transfer-Encoding", "gzip"),
+        ])
+        .build()
+        .unwrap();
+    client.translate_text(["Hello"], "DE").send().await.unwrap();
+
+    let request = &server.received_requests().await.unwrap()[0];
+    let body_len = request.body.len().to_string();
+    let host = server.address().to_string();
+    let get = |name: &str| {
+        request
+            .headers
+            .get_all(name)
+            .iter()
+            .map(|v| v.to_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(get("content-length"), [body_len]);
+    assert_eq!(get("host"), [host]);
+    assert!(get("transfer-encoding").is_empty());
+}

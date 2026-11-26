@@ -415,6 +415,18 @@ mod tests {
     }
 
     #[test]
+    fn jitter_applies_to_each_wait_never_to_the_base() {
+        let mut b = Backoff::new();
+        assert_eq!(b.next_wait(0.0), Duration::from_secs(1));
+        assert_eq!(b.next_wait(0.0), Duration::from_millis(1600).mul_f64(0.77));
+        assert_eq!(b.next_wait(1.0), Duration::from_millis(2560).mul_f64(1.23));
+        assert_eq!(
+            b.next_wait(0.0),
+            Duration::from_micros(4_096_000).mul_f64(0.77)
+        );
+    }
+
+    #[test]
     fn base_is_capped_at_120_seconds() {
         let mut b = Backoff::new();
         let mut last = Duration::ZERO;
