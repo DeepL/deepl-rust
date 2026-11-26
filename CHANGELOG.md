@@ -40,10 +40,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `SplitSentences` is now `SentenceSplittingMode`, `TagHandling`
   is `TagHandlingMode`, `Tone` is `WritingTone` and `DocStatus` is
   `DocumentStatusCode`.
+- **Breaking:** `translate_text` takes one text and its `send()` returns one
+  `TextResult`; the new `translate_texts` takes a list and returns
+  `Vec<TextResult>`. `TranslateText` has a type parameter for the result.
+- **Breaking:** text translation always sends `show_billed_characters`, and
+  `TextResult::billed_characters` is a `u64` instead of an `Option<u64>`.
+- **Breaking:** the text translation options `glossary_id`, `style_id` and
+  `translation_memory_id` are now `glossary`, `style_rule` and
+  `translation_memory`. They and `glossary_ids` take an ID or the resource
+  (`&Glossary`, `&StyleRule`, `&TranslationMemory`).
+- **Breaking:** `TranslateText::send` returns `Error::Argument` without
+  sending a request for an empty text, `target_lang` or `source_lang`, for
+  `glossary` together with `glossary_ids` or more than five `glossary_ids`,
+  and for a `translation_memory_threshold` without `translation_memory` or
+  above 100.
 
 ### Removed
 
 - **Breaking:** `DeepLBuilder::user_agent`; set a `User-Agent` with `headers`.
+- **Breaking:** `TranslateText::show_billed_characters`; billed characters are
+  always requested.
 - `Retry-After` headers are no longer honoured.
 - The shared contract fixtures (`fixtures/`); their cases are in the offline
   tests.
@@ -51,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `translate_texts`, to translate a list of texts in one request.
+- `TranslateText::style_profile`, to translate with a style profile.
+- `MultilingualGlossaryRef`, `StyleRuleRef`, `StyleProfileRef` and
+  `TranslationMemoryRef`: what options that address a resource accept, built
+  from an ID (`&str` or `String`) or the resource.
 - `DeepLClientBuilder::headers`, `max_retries` and `app_info`.
 - `extra_body_parameters` on `TranslateText`, `RephraseText` and
   `CreateStyleRule`.

@@ -41,18 +41,67 @@ default; enable the `native-tls` feature to use the platform TLS stack.
 
 ### Translating text
 
+`translate_text` translates one text and returns one `TextResult`;
+`translate_texts` translates a list in one request and returns a
+`Vec<TextResult>`, one per text in input order.
+
 ```rust
 #[tokio::main]
 async fn main() -> Result<(), deepl::Error> {
     let client = deepl::DeepLClient::new("your-key:fx")?; // :fx => Free endpoint
 
-    let results = client.translate_text(["Hello, world!"], "DE").send().await?;
-    println!("{}", results[0].text);              // "Hallo, Welt!"
-    println!("{}", results[0].detected_source_lang); // "EN"
+    let result = client.translate_text("Hello, world!", "DE").send().await?;
+    println!("{}", result.text);                 // "Hallo, Welt!"
+    println!("{}", result.detected_source_lang); // "EN"
+    println!("{}", result.billed_characters);    // 13
+
+    let results = client.translate_texts(["Hello", "Goodbye"], "DE").send().await?;
+    for r in &results {
+        println!("{}", r.text);
+    }
 
     Ok(())
 }
 ```
+
+`TextResult` has `text`, `detected_source_lang`, `billed_characters` (the
+client always asks for it), and `model_type_used` and `tag_handling_version`
+when the API returns them.
+
+Both methods return the same builder; chain options before `.send()`:
+
+```rust
+use deepl::{Formality, TagHandlingMode};
+
+let result = client
+    .translate_text("<p>Hello</p>", "DE")
+    .source_lang("EN")
+    .formality(Formality::PreferMore)
+    .tag_handling(TagHandlingMode::Html)
+    .glossary(&glossary)          // a glossary ID or a `Glossary`
+    .style_rule("style-rule-id")  // a style rule ID or a `StyleRule`
+    .send()
+    .await?;
+```
+
+- `source_lang(..)`: the source language; unset, the API detects it.
+- `formality(..)`, `model_type(..)`, `split_sentences(..)`, `context(..)`,
+  `preserve_formatting(..)`, `custom_instructions(..)`.
+- `tag_handling(..)`, `tag_handling_version(..)`, `outline_detection(..)`,
+  `splitting_tags(..)`, `non_splitting_tags(..)`, `ignore_tags(..)`.
+- `glossary(..)`: a glossary, as its ID or a `Glossary`. `glossary_ids(..)`:
+  up to five of them. Use one or the other; both need `source_lang`.
+- `style_rule(..)`: a style rule list, as its ID or a `StyleRule`.
+- `style_profile(..)`: a style profile, by ID.
+- `translation_memory(..)`: a translation memory, as its ID or a
+  `TranslationMemory`; `translation_memory_threshold(..)` (0–100) needs it.
+- `extra_body_parameters(..)`: see [Configuration](#configuration).
+
+`send()` returns `Error::Argument` without sending a request if a text,
+`target_lang` or `source_lang` is empty, if `glossary` and `glossary_ids` are
+both set or `glossary_ids` has more than five entries, or if
+`translation_memory_threshold` is set without `translation_memory` or is above
+100.
 
 Point the client at another server with the builder:
 
@@ -129,13 +178,13 @@ string, which is sent as given:
 ```rust
 use deepl::{Formality, ModelType};
 
-let results = client
-    .translate_text(["Hello"], "DE")
+let result = client
+    .translate_text("Hello", "DE")
     .formality(Formality::PreferMore)
     .model_type("quality_optimized") // same as ModelType::QualityOptimized
     .send()
     .await?;
-if let Some(ModelType::Other(model)) = &results[0].model_type_used {
+if let Some(ModelType::Other(model)) = &result.model_type_used {
     println!("served by a model this crate does not know yet: {model}");
 }
 ```
@@ -202,8 +251,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
   (testing only).
 - `sleeper(..)`: replaces the wait between retries and polls (for tests).
 
-Request builders whose method sends a body (`translate_text`, `rephrase_text`,
-`create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
+Request builders whose method sends a body (`translate_text`,
+`translate_texts`, `rephrase_text`, `create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
 body last, replacing a field the client sets, sent as given (`null` included).
 
 ### Retries

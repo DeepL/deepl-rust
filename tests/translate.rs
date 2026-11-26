@@ -25,14 +25,13 @@ async fn translate_text_round_trip() {
         .unwrap();
 
     let out = client
-        .translate_text(["Hello, world!"], "DE")
+        .translate_text("Hello, world!", "DE")
         .send()
         .await
         .expect("translation should succeed");
 
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0].text, "Hallo, Welt!");
-    assert_eq!(out[0].detected_source_lang, "EN");
+    assert_eq!(out.text, "Hallo, Welt!");
+    assert_eq!(out.detected_source_lang, "EN");
 }
 
 #[tokio::test]
@@ -51,7 +50,7 @@ async fn auth_failure_maps_to_auth_error() {
         .unwrap();
 
     let err = client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .send()
         .await
         .expect_err("403 should be an error");
@@ -83,7 +82,7 @@ async fn formality_option_is_serialized_on_the_wire() {
         .unwrap();
     // Matches (and thus succeeds) only if `formality: "more"` is in the body.
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .formality(Formality::More)
         .send()
         .await
@@ -115,28 +114,28 @@ async fn expect_translate(
 #[tokio::test]
 async fn translate_basic_round_trip() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello, world!"], "target_lang": "DE"}),
+        serde_json::json!({"text": ["Hello, world!"], "target_lang": "DE", "show_billed_characters": true}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo, Welt!"}]}),
     )
     .await;
     let out = client
-        .translate_text(["Hello, world!"], "DE")
+        .translate_text("Hello, world!", "DE")
         .send()
         .await
         .expect("request matches fixture body and response decodes");
-    assert_eq!(out[0].text, "Hallo, Welt!");
-    assert_eq!(out[0].detected_source_lang, "EN");
+    assert_eq!(out.text, "Hallo, Welt!");
+    assert_eq!(out.detected_source_lang, "EN");
 }
 
 #[tokio::test]
 async fn translate_formality_serializes_to_spec() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "formality": "more"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "formality": "more"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Guten Tag"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .formality(deepl::Formality::More)
         .send()
         .await
@@ -147,13 +146,13 @@ async fn translate_formality_serializes_to_spec() {
 async fn translate_split_sentences_serializes_to_spec() {
     let (_s, client) = expect_translate(
         serde_json::json!({"text": ["a
-b"], "target_lang": "DE", "split_sentences": "nonewlines"}),
+b"], "target_lang": "DE", "show_billed_characters": true, "split_sentences": "nonewlines"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "a
 b"}]}),
     )
     .await;
     client
-        .translate_text(["a\nb"], "DE")
+        .translate_text("a\nb", "DE")
         .split_sentences(SentenceSplittingMode::NoNewlines)
         .send()
         .await
@@ -163,12 +162,12 @@ b"}]}),
 #[tokio::test]
 async fn translate_preserve_formatting_and_context() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "preserve_formatting": true, "context": "greeting"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "preserve_formatting": true, "context": "greeting"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .preserve_formatting(true)
         .context("greeting")
         .send()
@@ -179,47 +178,46 @@ async fn translate_preserve_formatting_and_context() {
 #[tokio::test]
 async fn translate_glossary_and_style() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "source_lang": "EN", "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7", "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "source_lang": "EN", "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7", "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .source_lang("EN")
-        .glossary_id("def3a26b-3e84-45b3-84ae-0c0aaf3525f7")
-        .style_id("7ff9bfd6-cd85-4190-8503-d6215a321519")
+        .glossary("def3a26b-3e84-45b3-84ae-0c0aaf3525f7")
+        .style_rule("7ff9bfd6-cd85-4190-8503-d6215a321519")
         .send()
         .await
-        .expect("glossary_id + style_id must serialize exactly");
+        .expect("glossary + style_rule must serialize exactly");
 }
 
 #[tokio::test]
 async fn translate_model_type_and_billed_characters() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "model_type": "prefer_quality_optimized", "show_billed_characters": true}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "model_type": "prefer_quality_optimized"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo", "billed_characters": 5, "model_type_used": "quality_optimized"}]}),
     )
     .await;
     let out = client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .model_type(ModelType::PreferQualityOptimized)
-        .show_billed_characters(true)
         .send()
         .await
         .expect("model_type + show_billed_characters must serialize exactly");
-    assert_eq!(out[0].billed_characters, Some(5));
-    assert_eq!(out[0].model_type_used, Some(ModelType::QualityOptimized));
+    assert_eq!(out.billed_characters, 5);
+    assert_eq!(out.model_type_used, Some(ModelType::QualityOptimized));
 }
 
 #[tokio::test]
 async fn translate_tag_handling_xml() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["<p>Hello</p>"], "target_lang": "DE", "tag_handling": "xml", "outline_detection": false, "splitting_tags": ["p"], "non_splitting_tags": ["b"], "ignore_tags": ["code"]}),
+        serde_json::json!({"text": ["<p>Hello</p>"], "target_lang": "DE", "show_billed_characters": true, "tag_handling": "xml", "outline_detection": false, "splitting_tags": ["p"], "non_splitting_tags": ["b"], "ignore_tags": ["code"]}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "<p>Hallo</p>", "tag_handling_version": "v2"}]}),
     )
     .await;
     let out = client
-        .translate_text(["<p>Hello</p>"], "DE")
+        .translate_text("<p>Hello</p>", "DE")
         .tag_handling(TagHandlingMode::Xml)
         .outline_detection(false)
         .splitting_tags(["p"])
@@ -228,18 +226,18 @@ async fn translate_tag_handling_xml() {
         .send()
         .await
         .expect("tag_handling option set must serialize exactly");
-    assert_eq!(out[0].tag_handling_version, Some(TagHandlingVersion::V2));
+    assert_eq!(out.tag_handling_version, Some(TagHandlingVersion::V2));
 }
 
 #[tokio::test]
 async fn translate_glossary_ids() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "source_lang": "EN", "glossary_ids": ["def3a26b-3e84-45b3-84ae-0c0aaf3525f7", "a1b2c3d4-0000-0000-0000-000000000000"]}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "source_lang": "EN", "glossary_ids": ["def3a26b-3e84-45b3-84ae-0c0aaf3525f7", "a1b2c3d4-0000-0000-0000-000000000000"]}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .source_lang("EN")
         .glossary_ids([
             "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
@@ -253,30 +251,30 @@ async fn translate_glossary_ids() {
 #[tokio::test]
 async fn translate_tag_handling_version() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["<b>Hello</b>"], "target_lang": "DE", "tag_handling": "html", "tag_handling_version": "v2"}),
+        serde_json::json!({"text": ["<b>Hello</b>"], "target_lang": "DE", "show_billed_characters": true, "tag_handling": "html", "tag_handling_version": "v2"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "<b>Hallo</b>", "tag_handling_version": "v2"}]}),
     )
     .await;
     let out = client
-        .translate_text(["<b>Hello</b>"], "DE")
+        .translate_text("<b>Hello</b>", "DE")
         .tag_handling(TagHandlingMode::Html)
         .tag_handling_version(TagHandlingVersion::V2)
         .send()
         .await
         .expect("tag_handling_version must serialize exactly");
-    assert_eq!(out[0].tag_handling_version, Some(TagHandlingVersion::V2));
+    assert_eq!(out.tag_handling_version, Some(TagHandlingVersion::V2));
 }
 
 #[tokio::test]
 async fn translate_translation_memory() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "translation_memory_threshold": 80}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "translation_memory_threshold": 80}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
-        .translation_memory_id("a74d88fb-ed2a-4943-a664-a4512398b994")
+        .translate_text("Hello", "DE")
+        .translation_memory("a74d88fb-ed2a-4943-a664-a4512398b994")
         .translation_memory_threshold(80)
         .send()
         .await
@@ -286,12 +284,12 @@ async fn translate_translation_memory() {
 #[tokio::test]
 async fn translate_custom_instructions() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "custom_instructions": ["Use a friendly, diplomatic tone"]}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "custom_instructions": ["Use a friendly, diplomatic tone"]}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .custom_instructions(["Use a friendly, diplomatic tone"])
         .send()
         .await
@@ -301,12 +299,12 @@ async fn translate_custom_instructions() {
 #[tokio::test]
 async fn translate_enum_options_accept_any_string() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "formality": "very_formal", "model_type": "fastest", "split_sentences": "paragraphs", "tag_handling": "markdown", "tag_handling_version": "v3"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "formality": "very_formal", "model_type": "fastest", "split_sentences": "paragraphs", "tag_handling": "markdown", "tag_handling_version": "v3"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .formality("very_formal")
         .model_type("fastest")
         .split_sentences("paragraphs")
@@ -320,12 +318,12 @@ async fn translate_enum_options_accept_any_string() {
 #[tokio::test]
 async fn translate_known_strings_send_the_member_value() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "formality": "prefer_less", "split_sentences": "0"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "formality": "prefer_less", "split_sentences": "0"}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
     )
     .await;
     client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .formality("prefer_less")
         .split_sentences(SentenceSplittingMode::Off)
         .send()
@@ -341,25 +339,256 @@ async fn translate_known_strings_send_the_member_value() {
 #[tokio::test]
 async fn translate_unknown_response_enum_values_are_kept() {
     let (_s, client) = expect_translate(
-        serde_json::json!({"text": ["Hello"], "target_lang": "DE"}),
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true}),
         serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo", "model_type_used": "next_gen", "tag_handling_version": "v3"}]}),
     )
     .await;
     let out = client
-        .translate_text(["Hello"], "DE")
+        .translate_text("Hello", "DE")
         .send()
         .await
         .expect("an unknown enum value must not fail the call");
     assert_eq!(
-        out[0].model_type_used,
+        out.model_type_used,
         Some(ModelType::Other("next_gen".to_string()))
     );
     assert_eq!(
-        out[0].tag_handling_version,
+        out.tag_handling_version,
         Some(TagHandlingVersion::Other("v3".to_string()))
     );
-    assert_eq!(
-        out[0].model_type_used.as_ref().unwrap().as_str(),
-        "next_gen"
+    assert_eq!(out.model_type_used.as_ref().unwrap().as_str(), "next_gen");
+}
+
+#[tokio::test]
+async fn translate_texts_returns_one_result_per_text() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello", "Goodbye"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": [
+            {"detected_source_language": "EN", "text": "Hallo", "billed_characters": 5},
+            {"detected_source_language": "EN", "text": "Auf Wiedersehen", "billed_characters": 7}
+        ]}),
+    )
+    .await;
+    let out = client
+        .translate_texts(["Hello", "Goodbye"], "DE")
+        .send()
+        .await
+        .expect("a list of texts must serialize exactly");
+    assert_eq!(out.len(), 2);
+    assert_eq!(out[0].text, "Hallo");
+    assert_eq!(out[0].billed_characters, 5);
+    assert_eq!(out[1].text, "Auf Wiedersehen");
+    assert_eq!(out[1].billed_characters, 7);
+}
+
+#[tokio::test]
+async fn translate_texts_with_one_text_returns_a_list() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo", "billed_characters": 5}]}),
+    )
+    .await;
+    let out: Vec<deepl::TextResult> = client
+        .translate_texts(vec![String::from("Hello")], "DE")
+        .send()
+        .await
+        .expect("a one-element list must serialize exactly");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].text, "Hallo");
+}
+
+#[tokio::test]
+async fn translate_text_parses_billed_characters_and_absent_optional_fields() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo", "billed_characters": 5}]}),
+    )
+    .await;
+    let out = client
+        .translate_text("Hello", "DE")
+        .send()
+        .await
+        .expect("show_billed_characters must always be sent");
+    assert_eq!(out.text, "Hallo");
+    assert_eq!(out.detected_source_lang, "EN");
+    assert_eq!(out.billed_characters, 5);
+    assert_eq!(out.model_type_used, None);
+    assert_eq!(out.tag_handling_version, None);
+}
+
+#[tokio::test]
+async fn translate_billed_characters_turned_off_reads_as_zero() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": false}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    let out = client
+        .translate_text("Hello", "DE")
+        .extra_body_parameters([("show_billed_characters", serde_json::json!(false))])
+        .send()
+        .await
+        .expect("extra_body_parameters must replace show_billed_characters");
+    assert_eq!(out.billed_characters, 0);
+}
+
+#[tokio::test]
+async fn translate_resource_options_accept_the_resource_objects() {
+    let glossary: deepl::Glossary = serde_json::from_value(serde_json::json!({
+        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+        "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
+    }))
+    .unwrap();
+    let style_rule: deepl::StyleRule = serde_json::from_value(serde_json::json!({
+        "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519", "name": "s", "language": "de",
+        "version": 1, "creation_time": "2026-11-26T00:00:00Z", "updated_time": "2026-11-26T00:00:00Z"
+    }))
+    .unwrap();
+    let memory: deepl::TranslationMemory = serde_json::from_value(serde_json::json!({
+        "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "name": "m",
+        "source_language": "en"
+    }))
+    .unwrap();
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "source_lang": "EN",
+            "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+            "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519",
+            "style_profile_id": "c4b1a2f0-1111-2222-3333-444455556666",
+            "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994"}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .source_lang("EN")
+        .glossary(&glossary)
+        .style_rule(&style_rule)
+        .style_profile(String::from("c4b1a2f0-1111-2222-3333-444455556666"))
+        .translation_memory(&memory)
+        .send()
+        .await
+        .expect("resource objects must be sent as their IDs");
+}
+
+#[tokio::test]
+async fn translate_glossary_ids_accept_glossary_objects() {
+    let glossary: deepl::Glossary = serde_json::from_value(serde_json::json!({
+        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+        "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
+    }))
+    .unwrap();
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "source_lang": "EN",
+            "glossary_ids": ["def3a26b-3e84-45b3-84ae-0c0aaf3525f7"]}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .source_lang("EN")
+        .glossary_ids([&glossary])
+        .send()
+        .await
+        .expect("glossary objects must be sent as their IDs");
+}
+
+/// A client whose server fails the test if it receives any request.
+async fn no_request_client() -> (MockServer, DeepLClient) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = DeepLClient::builder("k:fx")
+        .server_url(server.uri())
+        .max_retries(0)
+        .build()
+        .unwrap();
+    (server, client)
+}
+
+fn assert_argument<T: std::fmt::Debug>(result: Result<T, deepl::Error>) {
+    assert!(
+        matches!(result, Err(deepl::Error::Argument(_))),
+        "expected Error::Argument, got {result:?}"
     );
+}
+
+#[tokio::test]
+async fn translate_text_rejects_an_empty_text() {
+    let (_s, client) = no_request_client().await;
+    assert_argument(client.translate_text("", "DE").send().await);
+}
+
+#[tokio::test]
+async fn translate_texts_rejects_an_empty_text_in_the_list() {
+    let (_s, client) = no_request_client().await;
+    assert_argument(client.translate_texts(["Hello", ""], "DE").send().await);
+}
+
+#[tokio::test]
+async fn translate_text_rejects_an_empty_target_lang() {
+    let (_s, client) = no_request_client().await;
+    assert_argument(client.translate_text("Hello", "").send().await);
+}
+
+#[tokio::test]
+async fn translate_text_rejects_an_empty_source_lang() {
+    let (_s, client) = no_request_client().await;
+    assert_argument(
+        client
+            .translate_text("Hello", "DE")
+            .source_lang("")
+            .send()
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn translate_text_rejects_glossary_with_glossary_ids() {
+    let (_s, client) = no_request_client().await;
+    let result = client
+        .translate_text("Hello", "DE")
+        .source_lang("EN")
+        .glossary("g1")
+        .glossary_ids(["g2"])
+        .send()
+        .await;
+    assert_argument(result);
+}
+
+#[tokio::test]
+async fn translate_text_rejects_more_than_five_glossary_ids() {
+    let (_s, client) = no_request_client().await;
+    let result = client
+        .translate_text("Hello", "DE")
+        .source_lang("EN")
+        .glossary_ids(["g1", "g2", "g3", "g4", "g5", "g6"])
+        .send()
+        .await;
+    assert_argument(result);
+}
+
+#[tokio::test]
+async fn translate_text_rejects_a_threshold_without_translation_memory() {
+    let (_s, client) = no_request_client().await;
+    let result = client
+        .translate_text("Hello", "DE")
+        .translation_memory_threshold(80)
+        .send()
+        .await;
+    assert_argument(result);
+}
+
+#[tokio::test]
+async fn translate_text_rejects_a_threshold_above_100() {
+    let (_s, client) = no_request_client().await;
+    let result = client
+        .translate_text("Hello", "DE")
+        .translation_memory("a74d88fb-ed2a-4943-a664-a4512398b994")
+        .translation_memory_threshold(101)
+        .send()
+        .await;
+    assert_argument(result);
 }
