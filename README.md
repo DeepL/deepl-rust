@@ -9,7 +9,7 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
 - **Write** (rephrase and correct), style rules, style profiles, spoken
-  terms, and translation-memory listing
+  terms, and translation memories (metadata, segments, import and export jobs)
 - **Languages and usage** lookup
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
@@ -95,7 +95,7 @@ let result = client
 - `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
 - `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
 - `translation_memory(..)`: a translation memory, as its ID or a
-  `TranslationMemory`; `translation_memory_threshold(..)` (0–100) needs it.
+  `TranslationMemoryInfo`; `translation_memory_threshold(..)` (0–100) needs it.
 - `extra_body_parameters(..)`: see [Configuration](#configuration).
 
 `send()` returns `Error::Argument` without sending a request if a text,
@@ -475,7 +475,7 @@ Options of `create_style_profile` and `update_style_profile`:
   highest priority first.
 - `style_rule_ids(..)`: style rule lists, as IDs or `StyleRuleInfo`s.
 - `translation_memory_ids(..)`: translation memories, as IDs or
-  `TranslationMemory`s.
+  `TranslationMemoryInfo`s.
 - `glossary_priority_order_enabled(..)`: whether the order of the glossary IDs
   sets their priority.
 - `extra_body_parameters(..)`.
@@ -547,11 +547,83 @@ spoken terms ID, an empty language code, and an invalid term: each term is
 trimmed, and must then be non-empty and free of control characters (C0, C1,
 U+2028, U+2029). The trimmed terms are sent.
 
+### Translation memories
+
+A translation memory stores source segments with their translations; pass
+one to `translate_text(..).translation_memory(..)`. A translation memory is
+created by importing a TMX file and read back by exporting it, both as
+background jobs.
+
+```rust
+let tm = client.get_translation_memory("a74d88fb-ed2a-4943-a664-a4512398b994").await?;
+println!("{}: {} segments", tm.name, tm.segment_count);
+
+// Segments come in cursor pages.
+let mut cursor = None;
+loop {
+    let mut request = client.list_translation_memory_segments(&tm).page_size(100);
+    if let Some(c) = cursor {
+        request = request.page_cursor(c);
+    }
+    let page = request.send().await?;
+    for segment in &page.segments {
+        println!("{}", segment.source_text);
+    }
+    match page.next_page_cursor {
+        Some(next) => cursor = Some(next),
+        None => break,
+    }
+}
+
+// Export: create the job, then poll it for the download URL.
+let export = client.create_translation_memory_export(&tm).await?;
+let job = client.get_translation_memory_job(export.job_id.as_str()).await?;
+if job.done() {
+    println!("{:?}", job.result().and_then(|r| r.download_url.as_deref()));
+}
+```
+
+To import, `create_translation_memory_import(file_name, content_length)`
+returns a `TranslationMemoryImport`; `PUT` the TMX file to its `upload_url`
+(a pre-signed storage URL: send no DeepL `Authorization` header), then poll
+`get_translation_memory_job(..)` until `done()`. The result's
+`translation_memory_id` is the new translation memory.
+
+Methods take the translation memory as its ID or a `TranslationMemoryInfo`,
+and the job as its ID or a `TranslationMemoryJob`.
+
+| Method | Returns |
+|---|---|
+| `list_translation_memories()` with `page(..)` (0-based) and `page_size(..)`; the API defaults to page 0, 10 items | `Vec<TranslationMemoryInfo>` |
+| `get_translation_memory(translation_memory)` | `TranslationMemoryInfo` |
+| `delete_translation_memory(translation_memory)` | `()` |
+| `list_translation_memory_segments(translation_memory)` with `page_size(..)`, `page_cursor(..)`, `filter_text(..)` and `filter_case_sensitive(..)` | `TranslationMemorySegments` |
+| `create_translation_memory_import(file_name, content_length)` with `content_type(..)` (the API defaults to `application/xml`) and `display_name(..)` | `TranslationMemoryImport` |
+| `create_translation_memory_export(translation_memory)` | `TranslationMemoryExport` |
+| `get_translation_memory_job(job)` | `TranslationMemoryJob` |
+
+The list methods and `create_translation_memory_import` return builders:
+finish them with `.send().await`; the import builder has
+`extra_body_parameters(..)`. The import and export requests are retried only
+when they were not sent, so a retry never creates a second job.
+`TranslationMemoryExport::reused_existing` is true when the API reused a
+recent export of the same translation memory instead of starting a new one.
+
+A `TranslationMemoryJob` flattens the API's nested objects: `display_name`,
+`source_content_type` and `source_content_length` for imports,
+`translation_memory_id` for exports. `result()` is its single result and
+`status()` that result's `TranslationMemoryJobStatus`; `done()` is true once
+the job completed, `ok()` is false once it failed or expired.
+
+Each method returns `Error::Argument` without sending a request for an empty
+translation memory ID or job ID, and `create_translation_memory_import` for
+an empty file name or a `content_length` of 0.
+
 ### Enum values
 
 `Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
-`TagHandlingVersion`, `WritingStyle`, `WritingTone` and `DocumentStatusCode`
-are open: each has an `Other(String)` variant for values this
+`TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode` and
+`TranslationMemoryJobStatus` are open: each has an `Other(String)` variant for values this
 version of the crate does not know. A new value in an API response lands in
 `Other` instead of failing the call. Option setters take the enum or any
 string, which is sent as given:

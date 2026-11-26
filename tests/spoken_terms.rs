@@ -145,13 +145,16 @@ async fn list_parses_the_collections() {
 async fn get_accepts_the_object_and_encodes_the_id() {
     let (_s, client) = expect(
         "GET",
-        "/v3/spoken-terms/a%20b",
+        "/v3/spoken-terms/a%2Fb%3F%20c",
         None,
         200,
         Some(spoken_terms_json()),
     )
     .await;
-    let fetched = client.get_spoken_terms(&spoken_terms("a b")).await.unwrap();
+    let fetched = client
+        .get_spoken_terms(&spoken_terms("a/b? c"))
+        .await
+        .unwrap();
     assert_eq!(fetched.spoken_terms_id, ID);
 }
 

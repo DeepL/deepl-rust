@@ -444,9 +444,9 @@ async fn translate_resource_options_accept_the_resource_objects() {
         "version": 1, "creation_time": "2026-11-26T00:00:00Z", "updated_time": "2026-11-26T00:00:00Z"
     }))
     .unwrap();
-    let memory: deepl::TranslationMemory = serde_json::from_value(serde_json::json!({
+    let memory: deepl::TranslationMemoryInfo = serde_json::from_value(serde_json::json!({
         "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "name": "m",
-        "source_language": "en"
+        "source_language": "en", "target_languages": ["de"], "segment_count": 1
     }))
     .unwrap();
     let (_s, client) = expect_translate(

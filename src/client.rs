@@ -23,8 +23,10 @@ use crate::types::{
     SentenceSplittingMode, SpokenTerms, SpokenTermsCollectionList, SpokenTermsEntries,
     SpokenTermsEntriesWire, SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileList,
     StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef, TagHandlingMode,
-    TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory, TranslationMemoryList,
-    TranslationMemoryRef, Usage, WriteResponse, WriteResult, WritingStyle, WritingTone,
+    TagHandlingVersion, TextResult, TranslateResponse, TranslationMemoryExport,
+    TranslationMemoryExportWire, TranslationMemoryImport, TranslationMemoryInfo,
+    TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryList, TranslationMemoryRef,
+    TranslationMemorySegments, Usage, WriteResponse, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Wait between document status requests.
@@ -962,10 +964,158 @@ impl DeepLClient {
             .await
     }
 
-    /// List the translation memories on the account.
-    pub async fn list_translation_memories(&self) -> Result<Vec<TranslationMemory>, Error> {
-        let wrapper: TranslationMemoryList = self.get_json("/v3/translation_memories", &[]).await?;
-        Ok(wrapper.translation_memories)
+    /// List one page of the translation memories on the account. Set the page
+    /// with [`ListTranslationMemories::page`] and
+    /// [`ListTranslationMemories::page_size`] (the API defaults to page 0 with
+    /// 10 items), then call [`ListTranslationMemories::send`].
+    pub fn list_translation_memories(&self) -> ListTranslationMemories<'_> {
+        ListTranslationMemories {
+            client: self,
+            page: None,
+            page_size: None,
+        }
+    }
+
+    /// Fetch a translation memory's metadata, by ID or as a
+    /// [`TranslationMemoryInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the
+    /// translation memory ID is empty.
+    pub async fn get_translation_memory(
+        &self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+    ) -> Result<TranslationMemoryInfo, Error> {
+        let path = translation_memory_path(&translation_memory.into(), "")?;
+        self.get_json(&path, &[]).await
+    }
+
+    /// Delete a translation memory and all its segments, by ID or as a
+    /// [`TranslationMemoryInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the
+    /// translation memory ID is empty.
+    pub async fn delete_translation_memory(
+        &self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+    ) -> Result<(), Error> {
+        let path = translation_memory_path(&translation_memory.into(), "")?;
+        self.send_no_content(Method::DELETE, &path, &[]).await
+    }
+
+    /// List one page of the segments of a translation memory. Chain the
+    /// paging and filter options, then call
+    /// [`ListTranslationMemorySegments::send`]. Pages are cursor-based: pass
+    /// the [`next_page_cursor`](TranslationMemorySegments::next_page_cursor) of
+    /// a page to [`page_cursor`](ListTranslationMemorySegments::page_cursor) to
+    /// fetch the next one.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// translation memory ID is empty.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let mut cursor = None;
+    /// loop {
+    ///     let mut request = client
+    ///         .list_translation_memory_segments("a74d88fb-ed2a-4943-a664-a4512398b994")
+    ///         .page_size(100);
+    ///     if let Some(c) = cursor {
+    ///         request = request.page_cursor(c);
+    ///     }
+    ///     let page = request.send().await?;
+    ///     for segment in &page.segments {
+    ///         println!("{}", segment.source_text);
+    ///     }
+    ///     match page.next_page_cursor {
+    ///         Some(next) => cursor = Some(next),
+    ///         None => break,
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn list_translation_memory_segments(
+        &self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+    ) -> ListTranslationMemorySegments<'_> {
+        ListTranslationMemorySegments {
+            client: self,
+            translation_memory: translation_memory.into(),
+            page_size: None,
+            page_cursor: None,
+            filter_text: None,
+            filter_case_sensitive: None,
+        }
+    }
+
+    /// Create a job that imports a TMX file as a new translation memory.
+    /// The request declares the file by name and size; upload the file
+    /// itself to the returned
+    /// [`upload_url`](TranslationMemoryImport::upload_url), then poll
+    /// [`get_translation_memory_job`](Self::get_translation_memory_job) until
+    /// the job is done. Finish with [`CreateTranslationMemoryImport::send`].
+    /// The request is retried only when it was not sent, so a retry never
+    /// creates a second job.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if
+    /// `file_name` is empty or `content_length` is 0.
+    pub fn create_translation_memory_import(
+        &self,
+        file_name: impl Into<String>,
+        content_length: u64,
+    ) -> CreateTranslationMemoryImport<'_> {
+        CreateTranslationMemoryImport {
+            client: self,
+            file_name: file_name.into(),
+            content_length,
+            content_type: None,
+            display_name: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Create a job that exports a translation memory as a TMX file, by ID or
+    /// as a [`TranslationMemoryInfo`]. Poll
+    /// [`get_translation_memory_job`](Self::get_translation_memory_job) until
+    /// the job is done; its result has the download URL. If a recent export of
+    /// the same translation memory is still available, the API reuses it
+    /// ([`reused_existing`](TranslationMemoryExport::reused_existing)). The
+    /// request is retried only when it was not sent.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the
+    /// translation memory ID is empty.
+    pub async fn create_translation_memory_export(
+        &self,
+        translation_memory: impl Into<TranslationMemoryRef>,
+    ) -> Result<TranslationMemoryExport, Error> {
+        let path = translation_memory_path(&translation_memory.into(), "/export")?;
+        let body = self
+            .request(Method::POST, &path, &[], None, RetryClass::Create)
+            .await?;
+        let reused_existing = body.status == 200;
+        let wire: TranslationMemoryExportWire = parse(body)?;
+        Ok(TranslationMemoryExport {
+            job_id: wire.job_id,
+            translation_memory_id: wire.parameters.and_then(|p| p.translation_memory_id),
+            reused_existing,
+        })
+    }
+
+    /// Fetch the current state of a translation memory import or export job,
+    /// by ID or as a [`TranslationMemoryJob`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the job ID is
+    /// empty.
+    pub async fn get_translation_memory_job(
+        &self,
+        job: impl Into<TranslationMemoryJobRef>,
+    ) -> Result<TranslationMemoryJob, Error> {
+        let job = job.into();
+        if job.0.is_empty() {
+            return Err(Error::Argument("job must not be empty".to_string()));
+        }
+        let path = format!("/v3/translation_memories/jobs/{}", segment(&job.0));
+        self.get_json(&path, &[]).await
     }
 
     /// Translate the document at `input` into `target_lang` and write the
@@ -1494,7 +1644,7 @@ impl<'a, R> TranslateText<'a, R> {
         self
     }
 
-    /// Use a translation memory, by ID or as a [`TranslationMemory`].
+    /// Use a translation memory, by ID or as a [`TranslationMemoryInfo`].
     pub fn translation_memory(
         mut self,
         translation_memory: impl Into<TranslationMemoryRef>,
@@ -2152,7 +2302,7 @@ macro_rules! style_profile_setters {
             self
         }
 
-        /// The translation memories to link, as IDs or [`TranslationMemory`]s;
+        /// The translation memories to link, as IDs or [`TranslationMemoryInfo`]s;
         /// sent as given.
         pub fn translation_memory_ids<T: Into<TranslationMemoryRef>>(
             mut self,
@@ -2230,6 +2380,200 @@ impl UpdateStyleProfile<'_> {
                 &self.body,
                 &self.extra,
                 RetryClass::Full,
+            )
+            .await
+    }
+}
+
+/// The path of a translation memory, or of `suffix` below it; an empty ID is
+/// an argument error.
+fn translation_memory_path(
+    translation_memory: &TranslationMemoryRef,
+    suffix: &str,
+) -> Result<String, Error> {
+    if translation_memory.0.is_empty() {
+        return Err(Error::Argument(
+            "translation_memory must not be empty".to_string(),
+        ));
+    }
+    Ok(format!(
+        "/v3/translation_memories/{}{suffix}",
+        segment(&translation_memory.0)
+    ))
+}
+
+/// A pending request from [`DeepLClient::list_translation_memories`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct ListTranslationMemories<'a> {
+    client: &'a DeepLClient,
+    page: Option<u32>,
+    page_size: Option<u32>,
+}
+
+impl ListTranslationMemories<'_> {
+    /// The page to return, 0-based.
+    pub fn page(mut self, page: u32) -> Self {
+        self.page = Some(page);
+        self
+    }
+
+    /// The number of translation memories per page (1–100).
+    pub fn page_size(mut self, page_size: u32) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// Fetch the page.
+    pub async fn send(self) -> Result<Vec<TranslationMemoryInfo>, Error> {
+        let page = self.page.map(|p| p.to_string());
+        let page_size = self.page_size.map(|p| p.to_string());
+        let query: Vec<(&str, &str)> = [
+            ("page", page.as_deref()),
+            ("page_size", page_size.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect();
+        let wrapper: TranslationMemoryList = self
+            .client
+            .get_json("/v3/translation_memories", &query)
+            .await?;
+        Ok(wrapper.translation_memories)
+    }
+}
+
+/// A pending request from [`DeepLClient::list_translation_memory_segments`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct ListTranslationMemorySegments<'a> {
+    client: &'a DeepLClient,
+    translation_memory: TranslationMemoryRef,
+    page_size: Option<u32>,
+    page_cursor: Option<String>,
+    filter_text: Option<String>,
+    filter_case_sensitive: Option<bool>,
+}
+
+impl ListTranslationMemorySegments<'_> {
+    /// The number of segments per page (1–100; the API defaults to 50).
+    pub fn page_size(mut self, page_size: u32) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// The [`next_page_cursor`](TranslationMemorySegments::next_page_cursor)
+    /// of the previous page. Omit it for the first page.
+    pub fn page_cursor(mut self, page_cursor: impl Into<String>) -> Self {
+        self.page_cursor = Some(page_cursor.into());
+        self
+    }
+
+    /// Return only segments whose source or any translation contains this
+    /// text (at least 2 characters).
+    pub fn filter_text(mut self, filter_text: impl Into<String>) -> Self {
+        self.filter_text = Some(filter_text.into());
+        self
+    }
+
+    /// Whether [`filter_text`](Self::filter_text) matches case-sensitively
+    /// (the API defaults to `false`).
+    pub fn filter_case_sensitive(mut self, case_sensitive: bool) -> Self {
+        self.filter_case_sensitive = Some(case_sensitive);
+        self
+    }
+
+    /// Check the arguments, then fetch the page.
+    pub async fn send(self) -> Result<TranslationMemorySegments, Error> {
+        let path = translation_memory_path(&self.translation_memory, "/segments")?;
+        let page_size = self.page_size.map(|p| p.to_string());
+        let case_sensitive = self.filter_case_sensitive.map(|b| b.to_string());
+        let query: Vec<(&str, &str)> = [
+            ("page_size", page_size.as_deref()),
+            ("page_cursor", self.page_cursor.as_deref()),
+            ("filter_text", self.filter_text.as_deref()),
+            ("filter_case_sensitive", case_sensitive.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect();
+        self.client.get_json(&path, &query).await
+    }
+}
+
+#[derive(Serialize)]
+struct TranslationMemoryImportBody<'a> {
+    source_file: TranslationMemorySourceFile<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parameters: Option<TranslationMemoryImportParameters<'a>>,
+}
+
+#[derive(Serialize)]
+struct TranslationMemorySourceFile<'a> {
+    file_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_type: Option<&'a str>,
+    content_length: u64,
+}
+
+#[derive(Serialize)]
+struct TranslationMemoryImportParameters<'a> {
+    display_name: &'a str,
+}
+
+/// A pending request from [`DeepLClient::create_translation_memory_import`].
+#[must_use = "an import job is only created when you call .send().await"]
+pub struct CreateTranslationMemoryImport<'a> {
+    client: &'a DeepLClient,
+    file_name: String,
+    content_length: u64,
+    content_type: Option<String>,
+    display_name: Option<String>,
+    extra: Map<String, Value>,
+}
+
+impl CreateTranslationMemoryImport<'_> {
+    /// The content type of the file. Not sent unless set; the API defaults to
+    /// `application/xml`, which is right for TMX.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// The name of the translation memory the import creates.
+    pub fn display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = Some(display_name.into());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the import job.
+    pub async fn send(self) -> Result<TranslationMemoryImport, Error> {
+        if self.file_name.is_empty() {
+            return Err(Error::Argument("file_name must not be empty".to_string()));
+        }
+        if self.content_length == 0 {
+            return Err(Error::Argument(
+                "content_length must be greater than 0".to_string(),
+            ));
+        }
+        let body = TranslationMemoryImportBody {
+            source_file: TranslationMemorySourceFile {
+                file_name: &self.file_name,
+                content_type: self.content_type.as_deref(),
+                content_length: self.content_length,
+            },
+            parameters: self
+                .display_name
+                .as_deref()
+                .map(|display_name| TranslationMemoryImportParameters { display_name }),
+        };
+        self.client
+            .send_with_extra(
+                Method::POST,
+                "/v3/translation_memories/import",
+                &body,
+                &self.extra,
+                RetryClass::Create,
             )
             .await
     }
@@ -3103,7 +3447,7 @@ macro_rules! document_option_setters {
             self
         }
 
-        /// Use a translation memory, by ID or as a [`TranslationMemory`].
+        /// Use a translation memory, by ID or as a [`TranslationMemoryInfo`].
         pub fn translation_memory(
             mut self,
             translation_memory: impl Into<TranslationMemoryRef>,

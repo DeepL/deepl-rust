@@ -5,8 +5,7 @@
 //! tag handling, glossary, style, …), the read endpoints (languages, language
 //! resources, usage, glossary languages), document translation, multilingual glossary
 //! management, text improvement (write/rephrase), style rule lists, style
-//! profiles, spoken terms, and listing
-//! translation memories.
+//! profiles, spoken terms, and translation memories.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
@@ -27,9 +26,10 @@ mod types;
 pub use auth::is_free_account_auth_key;
 pub use client::{
     CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateSpokenTerms,
-    CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction, CustomInstructionInput,
-    DeepLClient, DeepLClientBuilder, GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles,
-    RephraseText, ReplaceMultilingualGlossaryDictionary,
+    CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
+    CreateTranslationMemoryImport, CustomInstructionInput, DeepLClient, DeepLClientBuilder,
+    GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles, ListTranslationMemories,
+    ListTranslationMemorySegments, RephraseText, ReplaceMultilingualGlossaryDictionary,
     ReplaceMultilingualGlossaryDictionaryFromCsv, ReplaceSpokenTermsList, TranslateDocument,
     TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
     UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
@@ -47,8 +47,11 @@ pub use types::{
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
     SpokenTerms, SpokenTermsEntries, SpokenTermsList, SpokenTermsRef, StyleProfile,
     StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, UsageProduct, WriteResult,
-    WritingStyle, WritingTone,
+    TranslationMemoryExport, TranslationMemoryImport, TranslationMemoryInfo, TranslationMemoryJob,
+    TranslationMemoryJobRef, TranslationMemoryJobResult, TranslationMemoryJobStatus,
+    TranslationMemoryRef, TranslationMemorySegment, TranslationMemorySegments,
+    TranslationMemoryTargetSegment, Usage, UsageDetail, UsageProduct, WriteResult, WritingStyle,
+    WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

@@ -382,6 +382,162 @@ async fn live_spoken_terms_flow() {
     outcome.expect("live spoken terms flow assertions should hold");
 }
 
+const EXAMPLE_TMX: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<tmx version=\"1.4\"><header creationtool=\"deepl-rust-tests\" creationtoolversion=\"1\" \
+segtype=\"sentence\" o-tmf=\"plain\" adminlang=\"en\" srclang=\"en\" datatype=\"plaintext\"/>\
+<body><tu><tuv xml:lang=\"en\"><seg>Segment number 1</seg></tuv>\
+<tuv xml:lang=\"de\"><seg>Segment Nummer 1</seg></tuv></tu></body></tmx>\n";
+
+/// Poll a translation memory job every 5 s until it is done; panics if it
+/// fails or is not done within 150 s.
+async fn wait_for_tm_job(client: &DeepLClient, job_id: &str) -> deepl::TranslationMemoryJob {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    loop {
+        let job = client.get_translation_memory_job(job_id).await.unwrap();
+        if job.done() {
+            return job;
+        }
+        assert!(job.ok(), "translation memory job failed: {job:?}");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "translation memory job not done in time: {job:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
+/// The ID of the translation memory an import job created, polling the job
+/// for up to 300 s; `None` if it fails, expires or does not finish in time.
+async fn import_result_id(client: &DeepLClient, job_id: &str) -> Option<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while std::time::Instant::now() < deadline {
+        match client.get_translation_memory_job(job_id).await {
+            Ok(job) if job.done() => {
+                return job.result().and_then(|r| r.translation_memory_id.clone());
+            }
+            Ok(job) if !job.ok() => return None,
+            Ok(_) => {}
+            Err(e) => eprintln!("live translation memory cleanup: job poll failed: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+    eprintln!("live translation memory cleanup: import job {job_id} not done; may leak");
+    None
+}
+
+/// One translation memory flow: create an import job, upload the file to its
+/// pre-signed URL with a plain PUT, poll the job, get, list, list segments,
+/// create an export job, poll it, delete.
+#[tokio::test]
+async fn live_translation_memory_flow() {
+    let Some(client) = live_client() else { return };
+    let name = unique_name("translationMemory");
+    let created_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let import_job_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+
+    let (c, id_slot, job_slot) = (client.clone(), created_id.clone(), import_job_id.clone());
+    let outcome = tokio::spawn(async move {
+        let import = c
+            .create_translation_memory_import("example.tmx", EXAMPLE_TMX.len() as u64)
+            .display_name(&name)
+            .send()
+            .await
+            .unwrap();
+        eprintln!("live translation memory import job: {}", import.job_id);
+        *job_slot.lock().unwrap() = Some(import.job_id.clone());
+        assert!(!import.upload_url.is_empty());
+
+        let upload = reqwest::Client::new()
+            .put(&import.upload_url)
+            .header("Content-Type", "application/xml")
+            .body(EXAMPLE_TMX)
+            .send()
+            .await
+            .unwrap();
+        assert!(upload.status().is_success(), "upload: {}", upload.status());
+
+        let job = wait_for_tm_job(&c, &import.job_id).await;
+        assert_eq!(job.operation, "import");
+        let id = job
+            .result()
+            .and_then(|r| r.translation_memory_id.clone())
+            .expect("a completed import has the translation memory ID");
+        *id_slot.lock().unwrap() = Some(id.clone());
+        eprintln!("live translation memory created: {id}");
+
+        // A new translation memory can be briefly invisible.
+        let mut attempt = 0;
+        let fetched = loop {
+            match c.get_translation_memory(id.as_str()).await {
+                Err(deepl::Error::NotFound { .. }) if attempt < 9 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
+        assert_eq!(fetched.translation_memory_id, id);
+        assert_eq!(fetched.name, name);
+
+        let mut listed = false;
+        for page in 0..20 {
+            let memories = c
+                .list_translation_memories()
+                .page(page)
+                .page_size(100)
+                .send()
+                .await
+                .unwrap();
+            if memories.is_empty() {
+                break;
+            }
+            if memories.iter().any(|m| m.translation_memory_id == id) {
+                listed = true;
+                break;
+            }
+        }
+        assert!(listed, "the new translation memory is listed");
+
+        let segments = c
+            .list_translation_memory_segments(&fetched)
+            .page_size(10)
+            .send()
+            .await
+            .unwrap();
+        assert!(!segments.segments.is_empty());
+        assert!(!segments.segments[0].source_segment_id.is_empty());
+
+        let exported = c.create_translation_memory_export(&fetched).await.unwrap();
+        assert_eq!(exported.translation_memory_id.as_deref(), Some(id.as_str()));
+        let export_job = wait_for_tm_job(&c, &exported.job_id).await;
+        assert_eq!(export_job.operation, "export");
+        assert!(export_job.result().unwrap().download_url.is_some());
+
+        c.delete_translation_memory(&fetched).await.unwrap();
+        assert!(matches!(
+            c.get_translation_memory(&fetched).await,
+            Err(deepl::Error::NotFound { .. })
+        ));
+    })
+    .await;
+
+    // Delete by ID on every exit; not found means the flow already deleted it.
+    // If the flow stopped before the import job reported the ID, keep polling
+    // the job (bounded) so a translation memory it still creates is deleted.
+    let mut id = created_id.lock().unwrap().clone();
+    let job_id = import_job_id.lock().unwrap().clone();
+    if let (None, Some(job_id)) = (&id, job_id) {
+        id = import_result_id(&client, &job_id).await;
+    }
+    if let Some(id) = id {
+        match client.delete_translation_memory(id).await {
+            Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+            Err(e) => eprintln!("live translation memory cleanup failed: {e}"),
+        }
+    }
+    outcome.expect("live translation memory flow assertions should hold");
+}
+
 #[tokio::test]
 async fn live_write_rephrase_and_correct() {
     let Some(client) = live_client() else { return };

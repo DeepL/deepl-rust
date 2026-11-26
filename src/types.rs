@@ -746,10 +746,13 @@ impl From<SpokenTermsEntriesWire> for SpokenTermsEntries {
     }
 }
 
-/// A translation memory, as returned by `GET /v3/translation_memories`.
+/// A translation memory's metadata, as returned by
+/// [`get_translation_memory`](crate::DeepLClient::get_translation_memory) and
+/// [`list_translation_memories`](crate::DeepLClient::list_translation_memories).
 #[derive(Debug, Clone, Deserialize)]
-pub struct TranslationMemory {
-    /// The translation-memory ID (the `translation_memory_id` used by
+#[non_exhaustive]
+pub struct TranslationMemoryInfo {
+    /// The translation memory ID (the `translation_memory_id` used by
     /// `translate_text`).
     pub translation_memory_id: String,
     /// The human-readable name.
@@ -757,16 +760,318 @@ pub struct TranslationMemory {
     /// The single source language.
     pub source_language: String,
     /// The target languages the memory covers.
-    #[serde(default)]
     pub target_languages: Vec<String>,
     /// The number of segments stored.
+    pub segment_count: u32,
+    /// When the translation memory was created.
     #[serde(default)]
-    pub segment_count: u64,
+    pub creation_time: Option<DateTime<Utc>>,
+    /// When the translation memory was last updated.
+    #[serde(default)]
+    pub updated_time: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct TranslationMemoryList {
-    pub translation_memories: Vec<TranslationMemory>,
+    pub translation_memories: Vec<TranslationMemoryInfo>,
+}
+
+/// The translation of a [`TranslationMemorySegment`] into one target
+/// language.
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct TranslationMemoryTargetSegment {
+    /// The target segment ID.
+    pub target_segment_id: String,
+    /// The language of the translation.
+    pub target_language: String,
+    /// The translated text.
+    pub target_text: String,
+    /// When the target segment was created.
+    #[serde(default)]
+    pub creation_time: Option<DateTime<Utc>>,
+    /// When the target segment was last updated.
+    #[serde(default)]
+    pub updated_time: Option<DateTime<Utc>>,
+    /// When the target segment was last used in a translation.
+    #[serde(default)]
+    pub last_used_time: Option<DateTime<Utc>>,
+}
+
+/// A source segment of a translation memory with its translations.
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct TranslationMemorySegment {
+    /// The source segment ID.
+    pub source_segment_id: String,
+    /// The source text.
+    pub source_text: String,
+    /// The translations, one per target language.
+    pub targets: Vec<TranslationMemoryTargetSegment>,
+    /// When the source segment was created.
+    #[serde(default)]
+    pub creation_time: Option<DateTime<Utc>>,
+    /// When the source segment was last updated.
+    #[serde(default)]
+    pub updated_time: Option<DateTime<Utc>>,
+    /// When the source segment was last used in a translation.
+    #[serde(default)]
+    pub last_used_time: Option<DateTime<Utc>>,
+}
+
+/// One page of the segments of a translation memory, as returned by
+/// [`list_translation_memory_segments`](crate::DeepLClient::list_translation_memory_segments).
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct TranslationMemorySegments {
+    /// The segments on this page.
+    pub segments: Vec<TranslationMemorySegment>,
+    /// The number of segments in the whole translation memory; not reduced by
+    /// `filter_text`.
+    pub segment_count: u32,
+    /// The cursor of the next page, to pass to
+    /// [`page_cursor`](crate::ListTranslationMemorySegments::page_cursor);
+    /// `None` on the last page.
+    #[serde(default)]
+    pub next_page_cursor: Option<String>,
+}
+
+/// A created translation memory import job, as returned by
+/// [`create_translation_memory_import`](crate::DeepLClient::create_translation_memory_import).
+/// Upload the file to `upload_url`, then poll the job.
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct TranslationMemoryImport {
+    /// The import job ID.
+    pub job_id: String,
+    /// The pre-signed storage URL to `PUT` the file to. Send no DeepL
+    /// `Authorization` header to it.
+    pub upload_url: String,
+    /// When `upload_url` stops accepting the upload.
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+/// A translation memory export job, as returned by
+/// [`create_translation_memory_export`](crate::DeepLClient::create_translation_memory_export).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TranslationMemoryExport {
+    /// The export job ID.
+    pub job_id: String,
+    /// The ID of the exported translation memory.
+    pub translation_memory_id: Option<String>,
+    /// Whether the API reused a recent export of the same translation memory
+    /// (HTTP 200) instead of starting a new one (HTTP 202).
+    pub reused_existing: bool,
+}
+
+/// Wire shape of the `parameters` object of translation memory jobs.
+#[derive(Deserialize, Default)]
+pub(crate) struct TranslationMemoryJobParameters {
+    #[serde(default)]
+    pub translation_memory_id: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+/// Wire shape of `POST /v3/translation_memories/{id}/export`.
+#[derive(Deserialize)]
+pub(crate) struct TranslationMemoryExportWire {
+    pub job_id: String,
+    #[serde(default)]
+    pub parameters: Option<TranslationMemoryJobParameters>,
+}
+
+open_enum! {
+    /// The state of a translation memory job.
+    pub enum TranslationMemoryJobStatus {
+        /// The job exists, but its file has not been uploaded yet (import
+        /// only).
+        AwaitingInput => "awaiting_input",
+        /// The file was received and is being processed.
+        Processing => "processing",
+        /// The job finished successfully.
+        Completed => "completed",
+        /// The job failed; see [`TranslationMemoryJobResult::error_message`].
+        Failed => "failed",
+        /// The job is too old to act on; create a new one.
+        Expired => "expired",
+    }
+}
+
+/// The status of a translation memory job and, once it finishes, its output.
+/// The API's nested `status_metadata` and `error` objects are flattened into
+/// `required_action` and `error_message`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "TranslationMemoryJobResultWire")]
+#[non_exhaustive]
+pub struct TranslationMemoryJobResult {
+    /// The job's state.
+    pub status: TranslationMemoryJobStatus,
+    /// What the job is waiting for, when it needs the caller to act.
+    pub required_action: Option<String>,
+    /// The short-lived URL of the exported file (completed export jobs).
+    pub download_url: Option<String>,
+    /// When `download_url` stops working.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// Why the job failed.
+    pub error_message: Option<String>,
+    /// The ID of the created translation memory (completed import jobs).
+    pub translation_memory_id: Option<String>,
+    /// How many segments of the imported file were not imported (completed
+    /// import jobs).
+    pub skipped_segment_count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TranslationMemoryJobResultWire {
+    status: TranslationMemoryJobStatus,
+    #[serde(default)]
+    status_metadata: Option<StatusMetadataWire>,
+    #[serde(default)]
+    download_url: Option<String>,
+    #[serde(default)]
+    expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    error: Option<ErrorWire>,
+    #[serde(default)]
+    translation_memory_id: Option<String>,
+    #[serde(default)]
+    skipped_segment_count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct StatusMetadataWire {
+    #[serde(default)]
+    required_action: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ErrorWire {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl From<TranslationMemoryJobResultWire> for TranslationMemoryJobResult {
+    fn from(w: TranslationMemoryJobResultWire) -> Self {
+        Self {
+            status: w.status,
+            required_action: w.status_metadata.and_then(|m| m.required_action),
+            download_url: w.download_url,
+            expires_at: w.expires_at,
+            error_message: w.error.and_then(|e| e.message),
+            translation_memory_id: w.translation_memory_id,
+            skipped_segment_count: w.skipped_segment_count,
+        }
+    }
+}
+
+/// A translation memory import or export job, as returned by
+/// [`get_translation_memory_job`](crate::DeepLClient::get_translation_memory_job).
+/// The API's nested `parameters` and `source_file` objects are flattened.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "TranslationMemoryJobWire")]
+#[non_exhaustive]
+pub struct TranslationMemoryJob {
+    /// The job ID.
+    pub job_id: String,
+    /// `"import"` or `"export"`.
+    pub operation: String,
+    /// The product the job belongs to (`"translation_memory"`).
+    pub product: String,
+    /// The job's outcome; the API returns exactly one entry. See
+    /// [`result`](Self::result).
+    pub results: Vec<TranslationMemoryJobResult>,
+    /// When the job was created.
+    pub creation_time: DateTime<Utc>,
+    /// When the job last changed state.
+    pub updated_time: DateTime<Utc>,
+    /// The exported translation memory (export jobs).
+    pub translation_memory_id: Option<String>,
+    /// The name given to the imported translation memory (import jobs).
+    pub display_name: Option<String>,
+    /// The content type declared for the imported file (import jobs).
+    pub source_content_type: Option<String>,
+    /// The size in bytes declared for the imported file (import jobs).
+    pub source_content_length: Option<u64>,
+}
+
+impl TranslationMemoryJob {
+    /// The entry of [`results`](Self::results), if any.
+    #[must_use]
+    pub fn result(&self) -> Option<&TranslationMemoryJobResult> {
+        self.results.first()
+    }
+
+    /// The status of [`result`](Self::result), if any.
+    #[must_use]
+    pub fn status(&self) -> Option<&TranslationMemoryJobStatus> {
+        self.result().map(|r| &r.status)
+    }
+
+    /// Whether the job has not failed: true unless the status is
+    /// [`Failed`](TranslationMemoryJobStatus::Failed) or
+    /// [`Expired`](TranslationMemoryJobStatus::Expired), so also while it is
+    /// awaiting input or processing.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        !matches!(
+            self.status(),
+            Some(TranslationMemoryJobStatus::Failed | TranslationMemoryJobStatus::Expired)
+        )
+    }
+
+    /// Whether the job succeeded: the status is
+    /// [`Completed`](TranslationMemoryJobStatus::Completed).
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.status() == Some(&TranslationMemoryJobStatus::Completed)
+    }
+}
+
+#[derive(Deserialize)]
+struct TranslationMemoryJobWire {
+    job_id: String,
+    operation: String,
+    product: String,
+    results: Vec<TranslationMemoryJobResult>,
+    creation_time: DateTime<Utc>,
+    updated_time: DateTime<Utc>,
+    #[serde(default)]
+    parameters: Option<TranslationMemoryJobParameters>,
+    #[serde(default)]
+    source_file: Option<SourceFileWire>,
+}
+
+#[derive(Deserialize)]
+struct SourceFileWire {
+    #[serde(default)]
+    content_type: Option<String>,
+    #[serde(default)]
+    content_length: Option<u64>,
+}
+
+impl From<TranslationMemoryJobWire> for TranslationMemoryJob {
+    fn from(w: TranslationMemoryJobWire) -> Self {
+        let parameters = w.parameters.unwrap_or_default();
+        let (source_content_type, source_content_length) = match w.source_file {
+            Some(f) => (f.content_type, f.content_length),
+            None => (None, None),
+        };
+        Self {
+            job_id: w.job_id,
+            operation: w.operation,
+            product: w.product,
+            results: w.results,
+            creation_time: w.creation_time,
+            updated_time: w.updated_time,
+            translation_memory_id: parameters.translation_memory_id,
+            display_name: parameters.display_name,
+            source_content_type,
+            source_content_length,
+        }
+    }
 }
 
 /// Identifies an in-progress document translation. Both fields are needed to
@@ -1041,10 +1346,17 @@ resource_ref! {
 }
 
 resource_ref! {
-    /// A translation memory, by ID or as a [`TranslationMemory`]. Options that
-    /// take one accept `impl Into<TranslationMemoryRef>`.
+    /// A translation memory, by ID or as a [`TranslationMemoryInfo`]. Methods and
+    /// options that take one accept `impl Into<TranslationMemoryRef>`.
     pub struct TranslationMemoryRef;
-    TranslationMemory => translation_memory_id
+    TranslationMemoryInfo => translation_memory_id
+}
+
+resource_ref! {
+    /// A translation memory job, by ID or as a [`TranslationMemoryJob`].
+    /// Methods that take one accept `impl Into<TranslationMemoryJobRef>`.
+    pub struct TranslationMemoryJobRef;
+    TranslationMemoryJob => job_id
 }
 
 resource_ref! {
