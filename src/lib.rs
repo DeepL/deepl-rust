@@ -25,8 +25,8 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleRule, DeepLClient,
-    DeepLClientBuilder, GetLanguagesForResource, NewCustomInstruction, RephraseText,
+    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleRule,
+    DeepLClient, DeepLClientBuilder, GetLanguagesForResource, NewCustomInstruction, RephraseText,
     ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
     TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
     UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,

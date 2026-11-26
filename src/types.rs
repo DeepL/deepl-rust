@@ -509,7 +509,8 @@ pub(crate) struct DictionaryEntriesWire {
 
 open_enum! {
     /// The desired register of a rephrased text (the `writing_style` option of
-    /// `rephrase_text`). Mutually exclusive with [`WritingTone`].
+    /// `rephrase_text`). The API rejects a request that also sets a
+    /// [`WritingTone`].
     pub enum WritingStyle {
         /// The default style for the target language.
         Default => "default",
@@ -534,7 +535,8 @@ open_enum! {
 
 open_enum! {
     /// The desired tone of a rephrased text (the `tone` option of
-    /// `rephrase_text`). Mutually exclusive with [`WritingStyle`].
+    /// `rephrase_text`). The API rejects a request that also sets a
+    /// [`WritingStyle`].
     pub enum WritingTone {
         /// The default tone for the target language.
         Default => "default",
@@ -557,20 +559,20 @@ open_enum! {
     }
 }
 
-/// A single improved text from `POST /v2/write/rephrase`.
+/// One improved text from `rephrase_text` or `correct_text`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WriteResult {
     /// The improved text.
     pub text: String,
     /// The source language DeepL detected for the input.
-    #[serde(rename = "detected_source_language")]
-    pub detected_source_lang: String,
-    /// The target language the text was improved into.
+    pub detected_source_language: String,
+    /// The language of the improved text.
     pub target_language: String,
 }
 
+/// Envelope returned by `POST /v2/write/rephrase` and `POST /v2/write/correct`.
 #[derive(Deserialize)]
-pub(crate) struct RephraseResponse {
+pub(crate) struct WriteResponse {
     pub improvements: Vec<WriteResult>,
 }
 

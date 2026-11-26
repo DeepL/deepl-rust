@@ -1,4 +1,4 @@
-//! Improve a piece of text with the write/rephrase API.
+//! Improve a piece of text with the write API: rephrase, then correct.
 //!
 //! ```sh
 //! DEEPL_AUTH_KEY=your-key:fx cargo run --example rephrase
@@ -12,14 +12,15 @@ async fn main() -> Result<(), deepl::Error> {
     let client = DeepLClient::new(key)?;
 
     let improved = client
-        .rephrase_text(["how are you"])
+        .rephrase_text("how are you")
         .target_lang("EN-US")
         .writing_style(WritingStyle::Business)
         .send()
         .await?;
-    for r in &improved {
-        println!("{}", r.text);
-    }
+    println!("{}", improved.text);
+
+    let corrected = client.correct_text("How are yuo?").send().await?;
+    println!("{}", corrected.text);
 
     Ok(())
 }

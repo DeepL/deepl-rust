@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `rephrase_text` takes one text and its `send()` returns one
+  `WriteResult`; the new `rephrase_texts` takes a list and returns
+  `Vec<WriteResult>`. `RephraseText` has a type parameter for the result.
+- **Breaking:** `RephraseText::writing_style` and `RephraseText::tone` no
+  longer clear each other; both are sent as set.
+- **Breaking:** `WriteResult::detected_source_lang` is now
+  `detected_source_language`.
+- **Breaking:** `RephraseText::send` returns `Error::Argument` without sending
+  a request for an empty text or `target_lang`, and `Error::Api` when the
+  response has fewer results than texts sent.
+
 - **Breaking:** `Usage` follows the API's usage response: new
   `api_key_character`, `speech_to_text_minutes`, `speech_to_speech_minutes`,
   `products` (`UsageProduct`), `start_time` and `end_time`.
@@ -134,6 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `correct_text` and `correct_texts` (`POST /v2/write/correct`): correct the
+  grammar, spelling and punctuation of one text or a list, optionally into a
+  `target_lang`. They return `WriteResult`s and take `extra_body_parameters`.
 - `update_multilingual_glossary` with `name` and `dictionaries`, which
   changes the name and merges entries into dictionaries in one request.
 - `update_multilingual_glossary_dictionary`, to merge entries into one

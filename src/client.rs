@@ -19,9 +19,9 @@ use crate::types::{
     GlossaryEntries, GlossaryLanguagePair, Language, LanguageInclude, LanguageResource,
     LanguageResourceName, LanguageSupport, ModelType, MultilingualGlossaryDictionaryEntries,
     MultilingualGlossaryDictionaryInfo, MultilingualGlossaryInfo, MultilingualGlossaryList,
-    MultilingualGlossaryRef, RephraseResponse, SentenceSplittingMode, StyleProfileRef, StyleRule,
-    StyleRuleList, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslateResponse, TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage,
+    MultilingualGlossaryRef, SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList,
+    StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse,
+    TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage, WriteResponse,
     WriteResult, WritingStyle, WritingTone,
 };
 
@@ -494,30 +494,68 @@ impl DeepLClient {
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
-    /// Begin a rephrase ("write") request to improve `texts` in place. Chain
-    /// optional setters ([`RephraseText::target_lang`], [`writing_style`],
-    /// [`tone`]) and finish with [`RephraseText::send`].
+    /// Rephrase `text`, optionally into another language, writing style or
+    /// tone. Chain optional setters ([`RephraseText::target_lang`],
+    /// [`writing_style`], [`tone`]) and finish with [`RephraseText::send`],
+    /// which returns one [`WriteResult`].
     ///
-    /// `writing_style` and `tone` are mutually exclusive; setting one clears the
-    /// other.
+    /// Without `target_lang` the text keeps its language.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// use deepl::WritingStyle;
+    /// let out = client
+    ///     .rephrase_text("How are you?")
+    ///     .writing_style(WritingStyle::Business)
+    ///     .send()
+    ///     .await?;
+    /// println!("{}", out.text);
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// [`writing_style`]: RephraseText::writing_style
     /// [`tone`]: RephraseText::tone
-    pub fn rephrase_text<I, S>(&self, texts: I) -> RephraseText<'_>
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        RephraseText {
-            client: self,
-            req: RephraseRequest {
-                text: texts.into_iter().map(Into::into).collect(),
-                target_lang: None,
-                writing_style: None,
-                tone: None,
-            },
-            extra: Map::new(),
-        }
+    pub fn rephrase_text(&self, text: impl Into<String>) -> RephraseText<'_, WriteResult> {
+        RephraseText::new(self, vec![text.into()])
+    }
+
+    /// Rephrase several texts in one request. Like
+    /// [`rephrase_text`](Self::rephrase_text), but [`RephraseText::send`]
+    /// returns one [`WriteResult`] per text, in input order.
+    pub fn rephrase_texts<S: Into<String>>(
+        &self,
+        texts: impl IntoIterator<Item = S>,
+    ) -> RephraseText<'_, Vec<WriteResult>> {
+        RephraseText::new(self, texts.into_iter().map(Into::into).collect())
+    }
+
+    /// Correct the grammar, spelling and punctuation of `text`, optionally
+    /// into another language. Chain optional setters
+    /// ([`CorrectText::target_lang`]) and finish with [`CorrectText::send`],
+    /// which returns one [`WriteResult`].
+    ///
+    /// Without `target_lang` the text keeps its language.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let out = client.correct_text("How are yuo?").send().await?;
+    /// println!("{}", out.text);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn correct_text(&self, text: impl Into<String>) -> CorrectText<'_, WriteResult> {
+        CorrectText::new(self, vec![text.into()])
+    }
+
+    /// Correct several texts in one request. Like
+    /// [`correct_text`](Self::correct_text), but [`CorrectText::send`]
+    /// returns one [`WriteResult`] per text, in input order.
+    pub fn correct_texts<S: Into<String>>(
+        &self,
+        texts: impl IntoIterator<Item = S>,
+    ) -> CorrectText<'_, Vec<WriteResult>> {
+        CorrectText::new(self, texts.into_iter().map(Into::into).collect())
     }
 
     /// Begin creating a style rule list for `language`. Chain optional setters
@@ -1286,36 +1324,45 @@ impl TranslateText<'_, Vec<TextResult>> {
     }
 }
 
-/// A pending rephrase request. Add options with the chainable setters, then
-/// call [`send`](RephraseText::send).
+/// A pending rephrase request, from [`DeepLClient::rephrase_text`] or
+/// [`DeepLClient::rephrase_texts`]. Add options with the chainable setters,
+/// then call [`send`](RephraseText::send).
 #[must_use = "a rephrase is only performed when you call .send().await"]
-pub struct RephraseText<'a> {
+pub struct RephraseText<'a, R> {
     client: &'a DeepLClient,
-    req: RephraseRequest,
+    req: WriteRequest,
     extra: Map<String, Value>,
+    output: PhantomData<R>,
 }
 
-impl RephraseText<'_> {
-    /// Set the target language to rephrase into (otherwise the source language
-    /// is kept).
+impl<'a, R> RephraseText<'a, R> {
+    fn new(client: &'a DeepLClient, text: Vec<String>) -> Self {
+        RephraseText {
+            client,
+            req: WriteRequest::new(text),
+            extra: Map::new(),
+            output: PhantomData,
+        }
+    }
+
+    /// Set the language to rephrase into (otherwise the text keeps its
+    /// language).
     pub fn target_lang(mut self, lang: impl Into<String>) -> Self {
         self.req.target_lang = Some(lang.into());
         self
     }
 
-    /// Set the writing style. Clears any [`tone`](Self::tone) (they are mutually
-    /// exclusive).
+    /// Set the writing style. The API rejects a request that sets both a
+    /// writing style and a [`tone`](Self::tone).
     pub fn writing_style(mut self, style: impl Into<WritingStyle>) -> Self {
         self.req.writing_style = Some(style.into());
-        self.req.tone = None;
         self
     }
 
-    /// Set the tone. Clears any [`writing_style`](Self::writing_style) (they are
-    /// mutually exclusive).
+    /// Set the tone. The API rejects a request that sets both a tone and a
+    /// [`writing_style`](Self::writing_style).
     pub fn tone(mut self, tone: impl Into<WritingTone>) -> Self {
         self.req.tone = Some(tone.into());
-        self.req.writing_style = None;
         self
     }
 
@@ -1328,25 +1375,131 @@ impl RephraseText<'_> {
         extend_extra(&mut self.extra, params);
         self
     }
+}
 
+impl RephraseText<'_, WriteResult> {
     /// Perform the rephrase.
-    pub async fn send(self) -> Result<Vec<WriteResult>, Error> {
-        let body: RephraseResponse = self
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if the text or
+    /// `target_lang` is empty.
+    pub async fn send(self) -> Result<WriteResult, Error> {
+        let mut results = self
             .client
-            .send_with_extra(
-                Method::POST,
-                "/v2/write/rephrase",
-                &self.req,
-                &self.extra,
-                RetryClass::Full,
-            )
+            .send_write("/v2/write/rephrase", self.req, &self.extra)
             .await?;
+        Ok(results.remove(0))
+    }
+}
+
+impl RephraseText<'_, Vec<WriteResult>> {
+    /// Perform the rephrase; one [`WriteResult`] per text, in input order.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if a text or
+    /// `target_lang` is empty.
+    pub async fn send(self) -> Result<Vec<WriteResult>, Error> {
+        self.client
+            .send_write("/v2/write/rephrase", self.req, &self.extra)
+            .await
+    }
+}
+
+/// A pending correction request, from [`DeepLClient::correct_text`] or
+/// [`DeepLClient::correct_texts`]. Add options with the chainable setters,
+/// then call [`send`](CorrectText::send).
+#[must_use = "a correction is only performed when you call .send().await"]
+pub struct CorrectText<'a, R> {
+    client: &'a DeepLClient,
+    req: WriteRequest,
+    extra: Map<String, Value>,
+    output: PhantomData<R>,
+}
+
+impl<'a, R> CorrectText<'a, R> {
+    fn new(client: &'a DeepLClient, text: Vec<String>) -> Self {
+        CorrectText {
+            client,
+            req: WriteRequest::new(text),
+            extra: Map::new(),
+            output: PhantomData,
+        }
+    }
+
+    /// Set the language to correct into (otherwise the text keeps its
+    /// language).
+    pub fn target_lang(mut self, lang: impl Into<String>) -> Self {
+        self.req.target_lang = Some(lang.into());
+        self
+    }
+
+    /// Extra body fields, added last; a field the SDK also sets is replaced.
+    /// Values are sent as given, `null` included.
+    pub fn extra_body_parameters<K: Into<String>>(
+        mut self,
+        params: impl IntoIterator<Item = (K, Value)>,
+    ) -> Self {
+        extend_extra(&mut self.extra, params);
+        self
+    }
+}
+
+impl CorrectText<'_, WriteResult> {
+    /// Perform the correction.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if the text or
+    /// `target_lang` is empty.
+    pub async fn send(self) -> Result<WriteResult, Error> {
+        let mut results = self
+            .client
+            .send_write("/v2/write/correct", self.req, &self.extra)
+            .await?;
+        Ok(results.remove(0))
+    }
+}
+
+impl CorrectText<'_, Vec<WriteResult>> {
+    /// Perform the correction; one [`WriteResult`] per text, in input order.
+    ///
+    /// Returns [`Error::Argument`], without sending a request, if a text or
+    /// `target_lang` is empty.
+    pub async fn send(self) -> Result<Vec<WriteResult>, Error> {
+        self.client
+            .send_write("/v2/write/correct", self.req, &self.extra)
+            .await
+    }
+}
+
+impl DeepLClient {
+    /// Send a rephrase or correct request and check that the response has one
+    /// result per text.
+    async fn send_write(
+        &self,
+        path: &str,
+        req: WriteRequest,
+        extra: &Map<String, Value>,
+    ) -> Result<Vec<WriteResult>, Error> {
+        req.check()?;
+        let body: WriteResponse = self
+            .send_with_extra(Method::POST, path, &req, extra, RetryClass::Full)
+            .await?;
+        if body.improvements.len() < req.text.len() {
+            return Err(Error::Api {
+                status: Some(200),
+                message: format!(
+                    "expected {} improvements in the response, received {}",
+                    req.text.len(),
+                    body.improvements.len()
+                ),
+                should_retry: false,
+            });
+        }
         Ok(body.improvements)
     }
 }
 
+/// Body of `POST /v2/write/rephrase` and `POST /v2/write/correct`; correct
+/// never sets `writing_style` or `tone`.
 #[derive(Serialize)]
-struct RephraseRequest {
+struct WriteRequest {
     text: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     target_lang: Option<String>,
@@ -1354,6 +1507,30 @@ struct RephraseRequest {
     writing_style: Option<WritingStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tone: Option<WritingTone>,
+}
+
+impl WriteRequest {
+    fn new(text: Vec<String>) -> Self {
+        WriteRequest {
+            text,
+            target_lang: None,
+            writing_style: None,
+            tone: None,
+        }
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.text.iter().any(String::is_empty) {
+            return Err(Error::Argument("text must not be empty".to_string()));
+        }
+        if self.target_lang.as_deref() == Some("") {
+            return Err(Error::Argument(
+                "target_lang must not be empty; leave it unset to keep the language of the text"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A custom instruction to add to or replace in a style rule list.
