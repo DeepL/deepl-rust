@@ -1180,3 +1180,33 @@ async fn a_dropped_translate_document_removes_the_output() {
     assert!(paths.lock().unwrap().iter().any(|p| p.ends_with("/result")));
     assert!(!output.exists());
 }
+
+#[tokio::test]
+async fn document_ids_are_percent_encoded_in_paths() {
+    let (url, paths) = scripted_server(|path| {
+        if path.ends_with("/result") {
+            vec![ok_head(2), Step::Write(b"ok".to_vec())]
+        } else {
+            json_answer(json!({ "document_id": "a/b? c", "status": "done" }))
+        }
+    })
+    .await;
+    let handle: DocumentHandle =
+        serde_json::from_value(json!({ "document_id": "a/b? c", "document_key": DOC_KEY }))
+            .unwrap();
+    let client = client_for(&url, &RecordingSleeper::default());
+
+    client.translate_document_get_status(&handle).await.unwrap();
+    client
+        .translate_document_download(&handle, temp_path("out.txt"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *paths.lock().unwrap(),
+        vec![
+            "/v2/document/a%2Fb%3F%20c".to_string(),
+            "/v2/document/a%2Fb%3F%20c/result".to_string(),
+        ]
+    );
+}

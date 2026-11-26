@@ -155,13 +155,13 @@ impl DeepLClient {
 
     /// Fetch a single glossary's metadata by ID.
     pub async fn get_glossary(&self, glossary_id: impl AsRef<str>) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         self.get_json(&path, &[]).await
     }
 
     /// Delete a glossary by ID.
     pub async fn delete_glossary(&self, glossary_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -171,7 +171,7 @@ impl DeepLClient {
         glossary_id: impl AsRef<str>,
         name: impl Into<String>,
     ) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
         let body = NameBody { name: name.into() };
         self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
             .await
@@ -186,7 +186,7 @@ impl DeepLClient {
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
     ) -> Result<GlossaryDictionary, Error> {
-        let path = format!("/v3/glossaries/{}/entries", glossary_id.as_ref());
+        let path = format!("/v3/glossaries/{}/entries", segment(glossary_id.as_ref()));
         let wrapper: GlossaryEntriesResponse = self
             .get_json(
                 &path,
@@ -210,7 +210,10 @@ impl DeepLClient {
         glossary_id: impl AsRef<str>,
         dictionary: GlossaryDictionary,
     ) -> Result<GlossaryDictionaryInfo, Error> {
-        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        let path = format!(
+            "/v3/glossaries/{}/dictionaries",
+            segment(glossary_id.as_ref())
+        );
         self.send_json(Method::PUT, &path, &dictionary, RetryClass::Full)
             .await
     }
@@ -222,7 +225,10 @@ impl DeepLClient {
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
     ) -> Result<(), Error> {
-        let path = format!("/v3/glossaries/{}/dictionaries", glossary_id.as_ref());
+        let path = format!(
+            "/v3/glossaries/{}/dictionaries",
+            segment(glossary_id.as_ref())
+        );
         self.send_no_content(
             Method::DELETE,
             &path,
@@ -296,7 +302,7 @@ impl DeepLClient {
 
     /// Fetch a single style rule list (with full detail) by ID.
     pub async fn get_style_rule(&self, style_id: impl AsRef<str>) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         self.get_json(&path, &[]).await
     }
 
@@ -306,7 +312,7 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         name: impl Into<String>,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         let body = NameBody { name: name.into() };
         self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
             .await
@@ -314,7 +320,7 @@ impl DeepLClient {
 
     /// Delete a style rule list by ID.
     pub async fn delete_style_rule(&self, style_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/style_rules/{}", style_id.as_ref());
+        let path = format!("/v3/style_rules/{}", segment(style_id.as_ref()));
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -325,7 +331,10 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         configured_rules: serde_json::Value,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}/configured_rules", style_id.as_ref());
+        let path = format!(
+            "/v3/style_rules/{}/configured_rules",
+            segment(style_id.as_ref())
+        );
         let body = ConfiguredRulesRequest { configured_rules };
         self.send_json(Method::PUT, &path, &body, RetryClass::Full)
             .await
@@ -337,7 +346,10 @@ impl DeepLClient {
         style_id: impl AsRef<str>,
         instruction: NewCustomInstruction,
     ) -> Result<StyleRule, Error> {
-        let path = format!("/v3/style_rules/{}/custom_instructions", style_id.as_ref());
+        let path = format!(
+            "/v3/style_rules/{}/custom_instructions",
+            segment(style_id.as_ref())
+        );
         self.send_json(Method::POST, &path, &instruction, RetryClass::Create)
             .await
     }
@@ -350,8 +362,8 @@ impl DeepLClient {
     ) -> Result<CustomInstruction, Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.get_json(&path, &[]).await
     }
@@ -365,8 +377,8 @@ impl DeepLClient {
     ) -> Result<CustomInstruction, Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.send_json(Method::PUT, &path, &instruction, RetryClass::Full)
             .await
@@ -380,8 +392,8 @@ impl DeepLClient {
     ) -> Result<(), Error> {
         let path = format!(
             "/v3/style_rules/{}/custom_instructions/{}",
-            style_id.as_ref(),
-            instruction_id.as_ref()
+            segment(style_id.as_ref()),
+            segment(instruction_id.as_ref())
         );
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
@@ -442,7 +454,7 @@ impl DeepLClient {
         &self,
         handle: &DocumentHandle,
     ) -> Result<DocumentStatus, Error> {
-        let path = format!("/v2/document/{}", handle.document_id);
+        let path = format!("/v2/document/{}", segment(&handle.document_id));
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
         };
@@ -489,7 +501,10 @@ impl DeepLClient {
         handle: &DocumentHandle,
         file: &tokio::fs::File,
     ) -> Result<(), Error> {
-        let url = self.url(&format!("/v2/document/{}/result", handle.document_id));
+        let url = self.url(&format!(
+            "/v2/document/{}/result",
+            segment(&handle.document_id)
+        ));
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
         };
@@ -667,6 +682,20 @@ impl DeepLClient {
             .await?;
         Ok(())
     }
+}
+
+/// Percent-encode an id for use as one URL path segment (RFC 3986): every
+/// byte except the unreserved characters, so a space is `%20`.
+fn segment(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for b in id.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 fn parse<T: DeserializeOwned>(body: Body) -> Result<T, Error> {

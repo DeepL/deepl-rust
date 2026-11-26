@@ -73,6 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   moves: a download restarts it with each chunk received, and an upload gets
   time for its send buffers to drain at 16 KiB/s after the last chunk the
   connection takes.
+- Glossary, style rule, custom instruction and document ids are
+  percent-encoded in URL paths (a space is `%20`).
 - A document download cut off mid-body is retried from the start.
 
 ### Removed
