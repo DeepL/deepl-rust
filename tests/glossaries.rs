@@ -1,8 +1,8 @@
-//! Multilingual (v3) glossary contract tests: each CRUD + entries call exercised
-//! over the real HTTP path against wiremock, driven by request/response pairs from the API reference. A
-//! mock matches a fixture's exact method/path/query/body, so a test passes only
-//! if the SDK serializes the documented request precisely and decodes the typed
-//! response.
+//! Offline multilingual (v3) glossary tests: each CRUD + entries call exercised
+//! over the real HTTP path against wiremock, with requests and responses defined
+//! inline in this file. A mock matches the exact method/path/query/body, so a
+//! test passes only if the SDK serializes the documented request precisely and
+//! decodes the typed response.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -360,6 +360,22 @@ async fn delete_glossary_succeeds_on_204() {
         .delete_glossary(GID)
         .await
         .expect("DELETE must succeed on a 204 with no body");
+}
+
+#[test]
+fn entries_format_keeps_unknown_values() {
+    let dictionary: GlossaryDictionary = serde_json::from_value(serde_json::json!({
+        "source_lang": "en", "target_lang": "de", "entries": "x", "entries_format": "xlsx"
+    }))
+    .expect("an unknown entries_format must not fail parsing");
+    assert_eq!(
+        dictionary.entries_format,
+        EntriesFormat::Other("xlsx".to_string())
+    );
+    assert_eq!(
+        serde_json::to_value(&dictionary.entries_format).unwrap(),
+        Value::String("xlsx".to_string())
+    );
 }
 
 #[test]

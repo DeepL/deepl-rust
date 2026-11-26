@@ -80,12 +80,12 @@ if usage.any_limit_reached() {
 ### Improving text (write/rephrase)
 
 ```rust
-use deepl::WritingStyle;
+use deepl::{WritingStyle, WritingTone};
 
 let improved = client
     .rephrase_text(["How are you?"])
     .target_lang("EN-US")
-    .writing_style(WritingStyle::Business) // or .tone(Tone::Confident)
+    .writing_style(WritingStyle::Business) // or .tone(WritingTone::Confident)
     .send()
     .await?;
 println!("{}", improved[0].text);
@@ -116,6 +116,32 @@ println!("{}", entries.entries);
 
 client.delete_glossary(&glossary.glossary_id).await?;
 ```
+
+### Enum values
+
+`Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
+`TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode` and
+`EntriesFormat` are open: each has an `Other(String)` variant for values this
+version of the crate does not know. A new value in an API response lands in
+`Other` instead of failing the call. Option setters take the enum or any
+string, which is sent as given:
+
+```rust
+use deepl::{Formality, ModelType};
+
+let results = client
+    .translate_text(["Hello"], "DE")
+    .formality(Formality::PreferMore)
+    .model_type("quality_optimized") // same as ModelType::QualityOptimized
+    .send()
+    .await?;
+if let Some(ModelType::Other(model)) = &results[0].model_type_used {
+    println!("served by a model this crate does not know yet: {model}");
+}
+```
+
+Match on these enums with a wildcard arm (`_ => ...`): they are
+`#[non_exhaustive]`, so new variants are not a breaking change.
 
 ### Errors
 

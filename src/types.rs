@@ -1,69 +1,142 @@
 use serde::{Deserialize, Serialize};
 
-/// Target-language formality preference.
-///
-/// Only honored by target languages that support formality.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Formality {
-    /// Default formality for the target language.
-    Default,
-    /// More formal language.
-    More,
-    /// More informal language.
-    Less,
-    /// Prefer more formal language, but don't fail if unsupported.
-    PreferMore,
-    /// Prefer more informal language, but don't fail if unsupported.
-    PreferLess,
+/// Defines an open enum: known wire values map to variants, any other string
+/// lands in `Other`, so a value the API adds later never fails a call.
+macro_rules! open_enum {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident {
+            $( $(#[$vmeta:meta])* $variant:ident => $wire:literal, )+
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum $name {
+            $( $(#[$vmeta])* $variant, )+
+            /// A value this version of the crate does not know, sent and
+            /// received as given.
+            Other(String),
+        }
+
+        impl $name {
+            /// The value as sent on the wire.
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $( Self::$variant => $wire, )+
+                    Self::Other(value) => value,
+                }
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                match value {
+                    $( $wire => Self::$variant, )+
+                    other => Self::Other(other.to_string()),
+                }
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                match value.as_str() {
+                    $( $wire => Self::$variant, )+
+                    _ => Self::Other(value),
+                }
+            }
+        }
+
+        impl From<&$name> for $name {
+            fn from(value: &$name) -> Self {
+                value.clone()
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer).map(Self::from)
+            }
+        }
+    };
 }
 
-/// Which DeepL translation model to use (the `model_type` option), and — in
-/// [`TextResult::model_type_used`] — which one served a response.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelType {
-    /// Always use the higher-quality model, even at higher latency.
-    QualityOptimized,
-    /// Prefer the higher-quality model, falling back when unavailable.
-    PreferQualityOptimized,
-    /// Use the lower-latency model.
-    LatencyOptimized,
+open_enum! {
+    /// Target-language formality preference (the `formality` option).
+    ///
+    /// Only honored by target languages that support formality.
+    pub enum Formality {
+        /// Default formality for the target language.
+        Default => "default",
+        /// More formal language.
+        More => "more",
+        /// More informal language.
+        Less => "less",
+        /// Prefer more formal language, but don't fail if unsupported.
+        PreferMore => "prefer_more",
+        /// Prefer more informal language, but don't fail if unsupported.
+        PreferLess => "prefer_less",
+    }
 }
 
-/// How the translation engine splits input into sentences (`split_sentences`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum SplitSentences {
-    /// No splitting; the whole input is treated as one sentence (`"0"`).
-    #[serde(rename = "0")]
-    Off,
-    /// Split on punctuation and newlines — the default (`"1"`).
-    #[serde(rename = "1")]
-    All,
-    /// Split on punctuation only, ignoring newlines (`"nonewlines"`).
-    #[serde(rename = "nonewlines")]
-    NoNewlines,
+open_enum! {
+    /// Which DeepL translation model to use (the `model_type` option), and — in
+    /// [`TextResult::model_type_used`] — which one served a response.
+    pub enum ModelType {
+        /// Always use the higher-quality model, even at higher latency.
+        QualityOptimized => "quality_optimized",
+        /// Prefer the higher-quality model, falling back when unavailable.
+        PreferQualityOptimized => "prefer_quality_optimized",
+        /// Use the lower-latency model.
+        LatencyOptimized => "latency_optimized",
+    }
 }
 
-/// Which markup the engine should handle (the `tag_handling` option).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TagHandling {
-    /// Treat the input as XML.
-    Xml,
-    /// Treat the input as HTML.
-    Html,
+open_enum! {
+    /// How the translation engine splits input into sentences (the
+    /// `split_sentences` option).
+    pub enum SentenceSplittingMode {
+        /// Split on punctuation and newlines — the default (`"1"`).
+        All => "1",
+        /// No splitting; the whole input is treated as one sentence (`"0"`).
+        Off => "0",
+        /// Split on punctuation only, ignoring newlines (`"nonewlines"`).
+        NoNewlines => "nonewlines",
+    }
 }
 
-/// The tag-handling algorithm version (`tag_handling_version`), set on a request
-/// and echoed in [`TextResult::tag_handling_version`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TagHandlingVersion {
-    /// The traditional algorithm (the current default).
-    V1,
-    /// The improved algorithm released in October 2025.
-    V2,
+open_enum! {
+    /// Which markup the engine should handle (the `tag_handling` option).
+    pub enum TagHandlingMode {
+        /// Treat the input as HTML.
+        Html => "html",
+        /// Treat the input as XML.
+        Xml => "xml",
+    }
+}
+
+open_enum! {
+    /// The tag-handling algorithm version (the `tag_handling_version` option),
+    /// set on a request and echoed in [`TextResult::tag_handling_version`].
+    pub enum TagHandlingVersion {
+        /// The traditional algorithm (the current default).
+        V1 => "v1",
+        /// The improved algorithm released in October 2025.
+        V2 => "v2",
+    }
 }
 
 /// A single translated text result.
@@ -125,15 +198,15 @@ pub(crate) struct GlossaryLanguagePairs {
     pub supported_languages: Vec<GlossaryLanguagePair>,
 }
 
-/// The format of the `entries` string supplied when creating or replacing a
-/// glossary dictionary (the `entries_format` field).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EntriesFormat {
-    /// Tab-separated `source<TAB>target` pairs, one per line.
-    Tsv,
-    /// Comma-separated `source,target` pairs, one per line.
-    Csv,
+open_enum! {
+    /// The format of the `entries` string supplied when creating or replacing a
+    /// glossary dictionary (the `entries_format` field).
+    pub enum EntriesFormat {
+        /// Tab-separated `source<TAB>target` pairs, one per line.
+        Tsv => "tsv",
+        /// Comma-separated `source,target` pairs, one per line.
+        Csv => "csv",
+    }
 }
 
 /// A glossary dictionary for one translation direction, carrying its entries.
@@ -190,54 +263,54 @@ pub(crate) struct GlossaryEntriesResponse {
     pub dictionaries: Vec<GlossaryDictionary>,
 }
 
-/// The desired register of a rephrased text (the `writing_style` option of
-/// `rephrase_text`). Mutually exclusive with [`Tone`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WritingStyle {
-    /// The default style for the target language.
-    Default,
-    /// Plain, easy-to-read language.
-    Simple,
-    /// Professional, business-appropriate language.
-    Business,
-    /// Formal, academic language.
-    Academic,
-    /// Relaxed, informal language.
-    Casual,
-    /// Prefer the simple style, but don't fail if unsupported.
-    PreferSimple,
-    /// Prefer the business style, but don't fail if unsupported.
-    PreferBusiness,
-    /// Prefer the academic style, but don't fail if unsupported.
-    PreferAcademic,
-    /// Prefer the casual style, but don't fail if unsupported.
-    PreferCasual,
+open_enum! {
+    /// The desired register of a rephrased text (the `writing_style` option of
+    /// `rephrase_text`). Mutually exclusive with [`WritingTone`].
+    pub enum WritingStyle {
+        /// The default style for the target language.
+        Default => "default",
+        /// Plain, easy-to-read language.
+        Simple => "simple",
+        /// Professional, business-appropriate language.
+        Business => "business",
+        /// Formal, academic language.
+        Academic => "academic",
+        /// Relaxed, informal language.
+        Casual => "casual",
+        /// Prefer the simple style, but don't fail if unsupported.
+        PreferSimple => "prefer_simple",
+        /// Prefer the business style, but don't fail if unsupported.
+        PreferBusiness => "prefer_business",
+        /// Prefer the academic style, but don't fail if unsupported.
+        PreferAcademic => "prefer_academic",
+        /// Prefer the casual style, but don't fail if unsupported.
+        PreferCasual => "prefer_casual",
+    }
 }
 
-/// The desired tone of a rephrased text (the `tone` option of `rephrase_text`).
-/// Mutually exclusive with [`WritingStyle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tone {
-    /// The default tone for the target language.
-    Default,
-    /// Eager and energetic.
-    Enthusiastic,
-    /// Warm and approachable.
-    Friendly,
-    /// Assertive and self-assured.
-    Confident,
-    /// Tactful and measured.
-    Diplomatic,
-    /// Prefer the enthusiastic tone, but don't fail if unsupported.
-    PreferEnthusiastic,
-    /// Prefer the friendly tone, but don't fail if unsupported.
-    PreferFriendly,
-    /// Prefer the confident tone, but don't fail if unsupported.
-    PreferConfident,
-    /// Prefer the diplomatic tone, but don't fail if unsupported.
-    PreferDiplomatic,
+open_enum! {
+    /// The desired tone of a rephrased text (the `tone` option of
+    /// `rephrase_text`). Mutually exclusive with [`WritingStyle`].
+    pub enum WritingTone {
+        /// The default tone for the target language.
+        Default => "default",
+        /// Eager and energetic.
+        Enthusiastic => "enthusiastic",
+        /// Warm and approachable.
+        Friendly => "friendly",
+        /// Assertive and self-assured.
+        Confident => "confident",
+        /// Tactful and measured.
+        Diplomatic => "diplomatic",
+        /// Prefer the enthusiastic tone, but don't fail if unsupported.
+        PreferEnthusiastic => "prefer_enthusiastic",
+        /// Prefer the friendly tone, but don't fail if unsupported.
+        PreferFriendly => "prefer_friendly",
+        /// Prefer the confident tone, but don't fail if unsupported.
+        PreferConfident => "prefer_confident",
+        /// Prefer the diplomatic tone, but don't fail if unsupported.
+        PreferDiplomatic => "prefer_diplomatic",
+    }
 }
 
 /// A single improved text from `POST /v2/write/rephrase`.
@@ -353,32 +426,32 @@ impl std::fmt::Debug for DocumentHandle {
     }
 }
 
-/// The lifecycle state of a document translation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DocStatus {
-    /// Accepted, not yet started.
-    Queued,
-    /// In progress.
-    Translating,
-    /// Finished; the result can be downloaded.
-    Done,
-    /// Failed; see [`DocumentStatus::error_message`].
-    Error,
+open_enum! {
+    /// The lifecycle state of a document translation.
+    pub enum DocumentStatusCode {
+        /// Accepted, not yet started.
+        Queued => "queued",
+        /// In progress.
+        Translating => "translating",
+        /// Finished; the result can be downloaded.
+        Done => "done",
+        /// Failed; see [`DocumentStatus::error_message`].
+        Error => "error",
+    }
 }
 
 /// A document-status response from `POST /v2/document/{id}`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DocumentStatus {
     /// The current lifecycle state.
-    pub status: DocStatus,
+    pub status: DocumentStatusCode,
     /// Estimated seconds until completion, when translating.
     #[serde(default)]
     pub seconds_remaining: Option<u64>,
     /// Characters billed, present once done.
     #[serde(default)]
     pub billed_characters: Option<u64>,
-    /// The failure reason, present when `status` is [`DocStatus::Error`].
+    /// The failure reason, present when `status` is [`DocumentStatusCode::Error`].
     #[serde(default)]
     pub error_message: Option<String>,
 }

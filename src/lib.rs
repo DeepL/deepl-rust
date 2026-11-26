@@ -31,10 +31,10 @@ pub use client::{
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
-    CustomInstruction, DocStatus, DocumentHandle, DocumentStatus, EntriesFormat, Formality,
-    Glossary, GlossaryDictionary, GlossaryDictionaryInfo, GlossaryLanguagePair, Language,
-    ModelType, SplitSentences, StyleRule, TagHandling, TagHandlingVersion, TextResult, Tone,
-    TranslationMemory, Usage, UsageDetail, WriteResult, WritingStyle,
+    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, EntriesFormat,
+    Formality, Glossary, GlossaryDictionary, GlossaryDictionaryInfo, GlossaryLanguagePair,
+    Language, ModelType, SentenceSplittingMode, StyleRule, TagHandlingMode, TagHandlingVersion,
+    TextResult, TranslationMemory, Usage, UsageDetail, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

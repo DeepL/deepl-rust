@@ -1,4 +1,6 @@
-use deepl::{DeepLClient, Formality, ModelType, SplitSentences, TagHandling, TagHandlingVersion};
+use deepl::{
+    DeepLClient, Formality, ModelType, SentenceSplittingMode, TagHandlingMode, TagHandlingVersion,
+};
 use wiremock::matchers::{body_json, body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -152,7 +154,7 @@ b"}]}),
     .await;
     client
         .translate_text(["a\nb"], "DE")
-        .split_sentences(SplitSentences::NoNewlines)
+        .split_sentences(SentenceSplittingMode::NoNewlines)
         .send()
         .await
         .expect("split_sentences=nonewlines must serialize exactly");
@@ -218,7 +220,7 @@ async fn translate_tag_handling_xml() {
     .await;
     let out = client
         .translate_text(["<p>Hello</p>"], "DE")
-        .tag_handling(TagHandling::Xml)
+        .tag_handling(TagHandlingMode::Xml)
         .outline_detection(false)
         .splitting_tags(["p"])
         .non_splitting_tags(["b"])
@@ -257,7 +259,7 @@ async fn translate_tag_handling_version() {
     .await;
     let out = client
         .translate_text(["<b>Hello</b>"], "DE")
-        .tag_handling(TagHandling::Html)
+        .tag_handling(TagHandlingMode::Html)
         .tag_handling_version(TagHandlingVersion::V2)
         .send()
         .await
@@ -294,4 +296,70 @@ async fn translate_custom_instructions() {
         .send()
         .await
         .expect("custom_instructions must serialize exactly");
+}
+
+#[tokio::test]
+async fn translate_enum_options_accept_any_string() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "formality": "very_formal", "model_type": "fastest", "split_sentences": "paragraphs", "tag_handling": "markdown", "tag_handling_version": "v3"}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text(["Hello"], "DE")
+        .formality("very_formal")
+        .model_type("fastest")
+        .split_sentences("paragraphs")
+        .tag_handling("markdown")
+        .tag_handling_version(String::from("v3"))
+        .send()
+        .await
+        .expect("unknown option values must be sent as given");
+}
+
+#[tokio::test]
+async fn translate_known_strings_send_the_member_value() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "formality": "prefer_less", "split_sentences": "0"}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text(["Hello"], "DE")
+        .formality("prefer_less")
+        .split_sentences(SentenceSplittingMode::Off)
+        .send()
+        .await
+        .expect("enum options must serialize exactly");
+    assert_eq!(Formality::from("prefer_less"), Formality::PreferLess);
+    assert_eq!(
+        SentenceSplittingMode::from("nonewlines"),
+        SentenceSplittingMode::NoNewlines
+    );
+}
+
+#[tokio::test]
+async fn translate_unknown_response_enum_values_are_kept() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE"}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo", "model_type_used": "next_gen", "tag_handling_version": "v3"}]}),
+    )
+    .await;
+    let out = client
+        .translate_text(["Hello"], "DE")
+        .send()
+        .await
+        .expect("an unknown enum value must not fail the call");
+    assert_eq!(
+        out[0].model_type_used,
+        Some(ModelType::Other("next_gen".to_string()))
+    );
+    assert_eq!(
+        out[0].tag_handling_version,
+        Some(TagHandlingVersion::Other("v3".to_string()))
+    );
+    assert_eq!(
+        out[0].model_type_used.as_ref().unwrap().as_str(),
+        "next_gen"
+    );
 }

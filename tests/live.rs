@@ -9,7 +9,7 @@
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 
-use deepl::{DeepLClient, DocStatus, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, DocumentStatusCode, EntriesFormat, GlossaryDictionary};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
 fn live_client() -> Option<DeepLClient> {
@@ -107,7 +107,7 @@ async fn live_document_round_trip_en_to_de() {
         .await
         .expect("live document round trip (upload -> poll -> download) should succeed");
 
-    assert_eq!(status.status, DocStatus::Done);
+    assert_eq!(status.status, DocumentStatusCode::Done);
     let translated = std::fs::read_to_string(&output).expect("output file should exist");
     assert!(
         !translated.trim().is_empty(),
