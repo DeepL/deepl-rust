@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `server_url` or an invalid proxy is `Error::Argument` at construction.
 - **Breaking:** the `User-Agent` is `deepl-rust/<version> (<os> <arch>)
   rustc/<version>`, plus `<app>/<version>` with `app_info`.
+- **Breaking:** `Formality`, `ModelType`, `SentenceSplittingMode`,
+  `TagHandlingMode`, `TagHandlingVersion`, `WritingStyle`, `WritingTone`,
+  `DocumentStatusCode` and `EntriesFormat` are open enums: `#[non_exhaustive]`,
+  no longer `Copy`, with an `Other(String)` variant. A value the crate does not
+  know in a response (`TextResult::model_type_used`,
+  `TextResult::tag_handling_version`, `DocumentStatus::status`, …) is kept in
+  `Other` instead of failing the call, and the document polling loop keeps
+  polling on an unknown status. The option setters (`formality`, `model_type`,
+  `split_sentences`, `tag_handling`, `tag_handling_version`, `writing_style`,
+  `tone`) take `impl Into<Enum>`, so they also accept any string, which is sent
+  as given. Each enum has `as_str()` and `From<&str>`/`From<String>`.
+- **Breaking:** `SplitSentences` is now `SentenceSplittingMode`, `TagHandling`
+  is `TagHandlingMode`, `Tone` is `WritingTone` and `DocStatus` is
+  `DocumentStatusCode`.
 
 ### Removed
 
@@ -47,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Language` with a `supports_formality` flag), `get_usage` (grouped `Usage`
   subtypes with a derived `limit_reached`), and `get_glossary_language_pairs`.
 - Full `translate_text` options via chainable setters: `context`, `model_type`
-  (`ModelType`), `split_sentences` (`SplitSentences`), `preserve_formatting`,
-  `outline_detection`, `glossary_id`, `style_id`, `tag_handling` (`TagHandling`)
+  (`ModelType`), `split_sentences` (`SentenceSplittingMode`), `preserve_formatting`,
+  `outline_detection`, `glossary_id`, `style_id`, `tag_handling` (`TagHandlingMode`)
   with `splitting_tags`/`non_splitting_tags`/`ignore_tags`, and
   `show_billed_characters`. `TextResult` now also exposes `billed_characters`,
   `model_type_used`, and `tag_handling_version`.
@@ -72,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `EntriesFormat` (`Tsv`/`Csv`) DTOs.
 - Text improvement: `rephrase_text` returns a `RephraseText` builder
   (`target_lang`, `writing_style`, `tone`; the latter two mutually exclusive),
-  resolving to typed `WriteResult`s. New `WritingStyle` and `Tone` enums.
+  resolving to typed `WriteResult`s. New `WritingStyle` and `WritingTone` enums.
 - Style rule lists (v3): `create_style_rule` (a `CreateStyleRule` request
   builder — chain `.configured_rules(..)` / `.custom_instructions(..)` then
   `.send()`, so new optional params stay SemVer-compatible), `list_style_rules`

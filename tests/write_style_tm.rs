@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepLClient, NewCustomInstruction, Sleeper, Tone, WritingStyle};
+use deepl::{DeepLClient, NewCustomInstruction, Sleeper, WritingStyle, WritingTone};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -387,9 +387,51 @@ fn rephrase_enums_serialize_to_wire_values() {
         Value::String("prefer_academic".to_string())
     );
     assert_eq!(
-        serde_json::to_value(Tone::Diplomatic).unwrap(),
+        serde_json::to_value(WritingTone::Diplomatic).unwrap(),
         Value::String("diplomatic".to_string())
     );
+}
+
+#[tokio::test]
+async fn rephrase_enum_options_accept_any_string() {
+    for (style, tone, body) in [
+        (
+            Some("poetic"),
+            None,
+            json!({"text": ["How are you?"], "writing_style": "poetic"}),
+        ),
+        (
+            None,
+            Some("sarcastic"),
+            json!({"text": ["How are you?"], "tone": "sarcastic"}),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/write/rephrase"))
+            .and(body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "improvements": [{"text": "How are you doing?", "detected_source_language": "EN", "target_language": "EN-US"}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = DeepLClient::builder("k:fx")
+            .server_url(server.uri())
+            .build()
+            .unwrap();
+        let mut req = client.rephrase_text(["How are you?"]);
+        if let Some(style) = style {
+            req = req.writing_style(style);
+        }
+        if let Some(tone) = tone {
+            req = req.tone(tone);
+        }
+        req.send()
+            .await
+            .expect("unknown option values must be sent as given");
+    }
+    assert_eq!(WritingTone::from("friendly"), WritingTone::Friendly);
 }
 
 #[tokio::test]

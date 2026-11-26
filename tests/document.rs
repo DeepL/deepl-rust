@@ -7,7 +7,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepLClient, DocStatus, DocumentUpload, Sleeper};
+use deepl::{DeepLClient, DocumentStatusCode, DocumentUpload, Sleeper};
 use serde_json::Value;
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -196,7 +196,7 @@ async fn document_round_trip_upload_poll_download() {
         .await
         .expect("document round trip should succeed");
 
-    assert_eq!(status.status, DocStatus::Done);
+    assert_eq!(status.status, DocumentStatusCode::Done);
     assert_eq!(status.billed_characters, Some(11));
 
     let written = std::fs::read_to_string(&output).unwrap();
@@ -325,6 +325,104 @@ async fn upload_is_retried_on_429_but_not_on_5xx() {
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), expected, "HTTP {status}");
     }
+}
+
+#[tokio::test]
+async fn unknown_document_status_is_kept_and_polling_continues() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"document_id": "d1", "document_key": "k1"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document/d1"))
+        .and(body_json(serde_json::json!({"document_key": "k1"})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"document_id": "d1", "status": "reviewing"})),
+        )
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document/d1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"document_id": "d1", "status": "done", "billed_characters": 5}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document/d1/result"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Hallo"))
+        .mount(&server)
+        .await;
+
+    let client = client(&server);
+    let handle = client
+        .upload_document(DocumentUpload {
+            filename: "a.txt".to_string(),
+            content: b"Hello".to_vec(),
+            target_lang: "DE".to_string(),
+            source_lang: None,
+            formality: None,
+        })
+        .await
+        .unwrap();
+    let status = client
+        .document_status(&handle)
+        .await
+        .expect("an unknown status must not fail the status call");
+    assert_eq!(
+        status.status,
+        DocumentStatusCode::Other("reviewing".to_string())
+    );
+
+    let input = temp_path("unknown-status-input.txt");
+    let output = temp_path("unknown-status-output.txt");
+    std::fs::write(&input, b"Hello").unwrap();
+    let status = client
+        .translate_document_from_path(&input, &output, "DE")
+        .await
+        .expect("an unknown status must not fail the polling loop");
+    assert_eq!(status.status, DocumentStatusCode::Done);
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&output);
+}
+
+#[tokio::test]
+async fn upload_sends_any_formality_string() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/document"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"document_id": "d1", "document_key": "k1"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client(&server)
+        .upload_document(DocumentUpload {
+            filename: "a.txt".to_string(),
+            content: b"Hello".to_vec(),
+            target_lang: "DE".to_string(),
+            source_lang: None,
+            formality: Some("very_formal".into()),
+        })
+        .await
+        .unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let body = String::from_utf8_lossy(&requests[0].body);
+    assert!(
+        body.contains("name=\"formality\"\r\n\r\nvery_formal\r\n"),
+        "{body}"
+    );
 }
 
 #[tokio::test]

@@ -363,6 +363,22 @@ async fn delete_glossary_succeeds_on_204() {
 }
 
 #[test]
+fn entries_format_keeps_unknown_values() {
+    let dictionary: GlossaryDictionary = serde_json::from_value(serde_json::json!({
+        "source_lang": "en", "target_lang": "de", "entries": "x", "entries_format": "xlsx"
+    }))
+    .expect("an unknown entries_format must not fail parsing");
+    assert_eq!(
+        dictionary.entries_format,
+        EntriesFormat::Other("xlsx".to_string())
+    );
+    assert_eq!(
+        serde_json::to_value(&dictionary.entries_format).unwrap(),
+        Value::String("xlsx".to_string())
+    );
+}
+
+#[test]
 fn entries_format_serializes_to_wire_values() {
     assert_eq!(
         serde_json::to_value(EntriesFormat::Tsv).unwrap(),

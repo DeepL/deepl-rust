@@ -14,11 +14,12 @@ use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
-    CustomInstruction, DocStatus, DocumentHandle, DocumentStatus, Formality, Glossary,
+    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, Formality, Glossary,
     GlossaryDictionary, GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair,
-    GlossaryLanguagePairs, GlossaryList, Language, ModelType, RephraseResponse, SplitSentences,
-    StyleRule, StyleRuleList, TagHandling, TagHandlingVersion, TextResult, Tone, TranslateResponse,
-    TranslationMemory, TranslationMemoryList, Usage, WriteResult, WritingStyle,
+    GlossaryLanguagePairs, GlossaryList, Language, ModelType, RephraseResponse,
+    SentenceSplittingMode, StyleRule, StyleRuleList, TagHandlingMode, TagHandlingVersion,
+    TextResult, TranslateResponse, TranslationMemory, TranslationMemoryList, Usage, WriteResult,
+    WritingStyle, WritingTone,
 };
 
 /// Total wait budget for document polling before declaring a timeout (5 min).
@@ -421,8 +422,8 @@ impl DeepLClient {
                 if let Some(source) = &upload.source_lang {
                     form = form.text("source_lang", source.clone());
                 }
-                if let Some(formality) = upload.formality {
-                    form = form.text("formality", formality_param(formality));
+                if let Some(formality) = &upload.formality {
+                    form = form.text("formality", formality.as_str().to_string());
                 }
                 form = form.part(
                     "file",
@@ -516,8 +517,8 @@ impl DeepLClient {
         loop {
             let status = self.document_status(handle).await?;
             match status.status {
-                DocStatus::Done => return Ok(status),
-                DocStatus::Error => {
+                DocumentStatusCode::Done => return Ok(status),
+                DocumentStatusCode::Error => {
                     let message = status
                         .error_message
                         .unwrap_or_else(|| "document translation failed".to_string());
@@ -662,8 +663,8 @@ impl TranslateText<'_> {
     }
 
     /// Set the target-language formality.
-    pub fn formality(mut self, formality: Formality) -> Self {
-        self.req.formality = Some(formality);
+    pub fn formality(mut self, formality: impl Into<Formality>) -> Self {
+        self.req.formality = Some(formality.into());
         self
     }
 
@@ -675,14 +676,14 @@ impl TranslateText<'_> {
     }
 
     /// Select the translation model.
-    pub fn model_type(mut self, model_type: ModelType) -> Self {
-        self.req.model_type = Some(model_type);
+    pub fn model_type(mut self, model_type: impl Into<ModelType>) -> Self {
+        self.req.model_type = Some(model_type.into());
         self
     }
 
     /// Control how the input is split into sentences.
-    pub fn split_sentences(mut self, split: SplitSentences) -> Self {
-        self.req.split_sentences = Some(split);
+    pub fn split_sentences(mut self, split: impl Into<SentenceSplittingMode>) -> Self {
+        self.req.split_sentences = Some(split.into());
         self
     }
 
@@ -727,14 +728,14 @@ impl TranslateText<'_> {
     }
 
     /// Enable tag handling for XML or HTML input.
-    pub fn tag_handling(mut self, tag_handling: TagHandling) -> Self {
-        self.req.tag_handling = Some(tag_handling);
+    pub fn tag_handling(mut self, tag_handling: impl Into<TagHandlingMode>) -> Self {
+        self.req.tag_handling = Some(tag_handling.into());
         self
     }
 
     /// Select the tag-handling algorithm version.
-    pub fn tag_handling_version(mut self, version: TagHandlingVersion) -> Self {
-        self.req.tag_handling_version = Some(version);
+    pub fn tag_handling_version(mut self, version: impl Into<TagHandlingVersion>) -> Self {
+        self.req.tag_handling_version = Some(version.into());
         self
     }
 
@@ -843,16 +844,16 @@ impl RephraseText<'_> {
 
     /// Set the writing style. Clears any [`tone`](Self::tone) (they are mutually
     /// exclusive).
-    pub fn writing_style(mut self, style: WritingStyle) -> Self {
-        self.req.writing_style = Some(style);
+    pub fn writing_style(mut self, style: impl Into<WritingStyle>) -> Self {
+        self.req.writing_style = Some(style.into());
         self.req.tone = None;
         self
     }
 
     /// Set the tone. Clears any [`writing_style`](Self::writing_style) (they are
     /// mutually exclusive).
-    pub fn tone(mut self, tone: Tone) -> Self {
-        self.req.tone = Some(tone);
+    pub fn tone(mut self, tone: impl Into<WritingTone>) -> Self {
+        self.req.tone = Some(tone.into());
         self.req.writing_style = None;
         self
     }
@@ -891,7 +892,7 @@ struct RephraseRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     writing_style: Option<WritingStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tone: Option<Tone>,
+    tone: Option<WritingTone>,
 }
 
 /// A custom instruction to add to or replace in a style rule list.
@@ -985,7 +986,7 @@ struct TranslateRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     model_type: Option<ModelType>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    split_sentences: Option<SplitSentences>,
+    split_sentences: Option<SentenceSplittingMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preserve_formatting: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -997,7 +998,7 @@ struct TranslateRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     style_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tag_handling: Option<TagHandling>,
+    tag_handling: Option<TagHandlingMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag_handling_version: Option<TagHandlingVersion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1042,18 +1043,6 @@ pub struct DocumentUpload {
     pub source_lang: Option<String>,
     /// Optional formality.
     pub formality: Option<Formality>,
-}
-
-/// The multipart form value for a formality (the document API takes form
-/// fields, not JSON).
-fn formality_param(formality: Formality) -> &'static str {
-    match formality {
-        Formality::Default => "default",
-        Formality::More => "more",
-        Formality::Less => "less",
-        Formality::PreferMore => "prefer_more",
-        Formality::PreferLess => "prefer_less",
-    }
 }
 
 /// Body of the status and result endpoints: just the document key.
