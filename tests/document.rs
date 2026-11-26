@@ -1,7 +1,6 @@
-//! Document-translation contract tests: a full upload -> poll -> stream-download
-//! round trip against wiremock (the real HTTP path), driven by the shared
-//! fixtures. This is the live-wiring counterpart to the Haskell SDK's hermetic
-//! poll-FSM / streaming tests.
+//! Offline document-translation tests: a full upload -> poll -> stream-download
+//! round trip against wiremock (the real HTTP path), with requests and
+//! responses defined inline in this file.
 
 use std::future::Future;
 use std::pin::Pin;

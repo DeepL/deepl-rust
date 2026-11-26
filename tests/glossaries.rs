@@ -1,8 +1,8 @@
-//! Multilingual (v3) glossary contract tests: each CRUD + entries call exercised
-//! over the real HTTP path against wiremock, driven by request/response pairs from the API reference. A
-//! mock matches a fixture's exact method/path/query/body, so a test passes only
-//! if the SDK serializes the documented request precisely and decodes the typed
-//! response.
+//! Offline multilingual (v3) glossary tests: each CRUD + entries call exercised
+//! over the real HTTP path against wiremock, with requests and responses defined
+//! inline in this file. A mock matches the exact method/path/query/body, so a
+//! test passes only if the SDK serializes the documented request precisely and
+//! decodes the typed response.
 
 use std::future::Future;
 use std::pin::Pin;

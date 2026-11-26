@@ -1,7 +1,7 @@
-//! Contract tests for write/rephrase, style rule lists, and the translation-
+//! Offline tests for write/rephrase, style rule lists, and the translation-
 //! memory listing — each exercised over the real HTTP path against wiremock,
-//! driven by request/response pairs from the API reference. A mock matches a fixture's exact
-//! method/path/query/body, so a test passes only if the SDK serializes the
+//! with requests and responses defined inline in this file. A mock matches the
+//! exact method/path/query/body, so a test passes only if the SDK serializes the
 //! documented request precisely and decodes the typed response.
 
 use std::future::Future;
