@@ -20,10 +20,10 @@ use crate::types::{
     LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
     MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef,
-    SentenceSplittingMode, StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef,
-    TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory,
-    TranslationMemoryList, TranslationMemoryRef, Usage, WriteResponse, WriteResult, WritingStyle,
-    WritingTone,
+    SentenceSplittingMode, StyleProfile, StyleProfileList, StyleProfileRef, StyleRuleInfo,
+    StyleRuleList, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
+    TranslateResponse, TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage,
+    WriteResponse, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Wait between document status requests.
@@ -729,6 +729,93 @@ impl DeepLClient {
         instruction: impl Into<CustomInstructionRef>,
     ) -> Result<(), Error> {
         let path = custom_instruction_path(&style_rule.into(), &instruction.into())?;
+        self.send_no_content(Method::DELETE, &path, &[]).await
+    }
+
+    /// Fetch one page of style profiles, newest first. Chain
+    /// [`ListStyleProfiles::page`] and [`ListStyleProfiles::page_size`], then
+    /// [`ListStyleProfiles::send`]. Without them the API returns page 0 with
+    /// 10 profiles.
+    pub fn list_style_profiles(&self) -> ListStyleProfiles<'_> {
+        ListStyleProfiles {
+            client: self,
+            page: None,
+            page_size: None,
+        }
+    }
+
+    /// Create a style profile named `name`. Chain optional setters
+    /// ([`CreateStyleProfile::description`], [`CreateStyleProfile::glossary_ids`],
+    /// …) and finish with [`CreateStyleProfile::send`]. The request is retried
+    /// only when it was not sent, so a retry never creates a second profile.
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let profile = client
+    ///     .create_style_profile("Legal, German")
+    ///     .industry("Legal")
+    ///     .style_rule_ids(["bd0a38f3-1831-440b-a8dd-2c702e2325ab"])
+    ///     .send()
+    ///     .await?;
+    /// let text = client
+    ///     .translate_text("Hello", "DE")
+    ///     .style_profile(&profile)
+    ///     .send()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn create_style_profile(&self, name: impl Into<String>) -> CreateStyleProfile<'_> {
+        CreateStyleProfile {
+            client: self,
+            body: StyleProfileBody {
+                name: Some(name.into()),
+                ..StyleProfileBody::default()
+            },
+            extra: Map::new(),
+        }
+    }
+
+    /// Fetch a style profile, by ID or as a [`StyleProfile`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style
+    /// profile ID is empty.
+    pub async fn get_style_profile(
+        &self,
+        style_profile: impl Into<StyleProfileRef>,
+    ) -> Result<StyleProfile, Error> {
+        let path = style_profile_path(&style_profile.into())?;
+        self.get_json(&path, &[]).await
+    }
+
+    /// Update a style profile. Only the fields set on the builder are sent
+    /// (`{}` if none); an ID list replaces the linked list of that kind in
+    /// full. Finish with [`UpdateStyleProfile::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// style profile ID is empty.
+    pub fn update_style_profile(
+        &self,
+        style_profile: impl Into<StyleProfileRef>,
+    ) -> UpdateStyleProfile<'_> {
+        UpdateStyleProfile {
+            client: self,
+            style_profile: style_profile.into(),
+            body: StyleProfileBody::default(),
+            extra: Map::new(),
+        }
+    }
+
+    /// Delete a style profile, by ID or as a [`StyleProfile`]. The linked
+    /// glossaries, style rule lists and translation memories are kept.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the style
+    /// profile ID is empty.
+    pub async fn delete_style_profile(
+        &self,
+        style_profile: impl Into<StyleProfileRef>,
+    ) -> Result<(), Error> {
+        let path = style_profile_path(&style_profile.into())?;
         self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
@@ -1814,6 +1901,190 @@ impl UpdateStyleRuleConfiguredRules<'_> {
                 Method::PUT,
                 &path,
                 &self.configured_rules,
+                &self.extra,
+                RetryClass::Full,
+            )
+            .await
+    }
+}
+
+fn style_profile_path(style_profile: &StyleProfileRef) -> Result<String, Error> {
+    if style_profile.0.is_empty() {
+        return Err(Error::Argument(
+            "style_profile must not be empty".to_string(),
+        ));
+    }
+    Ok(format!("/v3/style_profiles/{}", segment(&style_profile.0)))
+}
+
+/// A pending request from [`DeepLClient::list_style_profiles`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct ListStyleProfiles<'a> {
+    client: &'a DeepLClient,
+    page: Option<u32>,
+    page_size: Option<u32>,
+}
+
+impl ListStyleProfiles<'_> {
+    /// The page to return, 0-based.
+    pub fn page(mut self, page: u32) -> Self {
+        self.page = Some(page);
+        self
+    }
+
+    /// The number of style profiles per page.
+    pub fn page_size(mut self, page_size: u32) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// Fetch the page.
+    pub async fn send(self) -> Result<Vec<StyleProfile>, Error> {
+        let page = self.page.map(|p| p.to_string());
+        let page_size = self.page_size.map(|p| p.to_string());
+        let query: Vec<(&str, &str)> = [
+            ("page", page.as_deref()),
+            ("page_size", page_size.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect();
+        let wrapper: StyleProfileList = self.client.get_json("/v3/style_profiles", &query).await?;
+        Ok(wrapper.style_profiles)
+    }
+}
+
+/// Body of `POST /v3/style_profiles` and `PATCH /v3/style_profiles/{id}`.
+#[derive(Serialize, Default)]
+struct StyleProfileBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    industry: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glossary_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    style_rule_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation_memory_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glossary_priority_order_enabled: Option<bool>,
+}
+
+/// The option setters shared by [`CreateStyleProfile`] and
+/// [`UpdateStyleProfile`].
+macro_rules! style_profile_setters {
+    ($update:literal) => {
+        #[doc = concat!("The free-text description.", $update)]
+        pub fn description(mut self, description: impl Into<String>) -> Self {
+            self.body.description = Some(description.into());
+            self
+        }
+
+        #[doc = concat!("The industry the profile is written for.", $update)]
+        pub fn industry(mut self, industry: impl Into<String>) -> Self {
+            self.body.industry = Some(industry.into());
+            self
+        }
+
+        /// The glossaries to link, as IDs or [`MultilingualGlossaryInfo`]s,
+        /// highest priority first; sent as given.
+        pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
+            mut self,
+            glossaries: impl IntoIterator<Item = G>,
+        ) -> Self {
+            self.body.glossary_ids = Some(glossaries.into_iter().map(|g| g.into().0).collect());
+            self
+        }
+
+        /// The style rule lists to link, as IDs or [`StyleRuleInfo`]s; sent as
+        /// given.
+        pub fn style_rule_ids<S: Into<StyleRuleRef>>(
+            mut self,
+            style_rules: impl IntoIterator<Item = S>,
+        ) -> Self {
+            self.body.style_rule_ids = Some(style_rules.into_iter().map(|s| s.into().0).collect());
+            self
+        }
+
+        /// The translation memories to link, as IDs or [`TranslationMemory`]s;
+        /// sent as given.
+        pub fn translation_memory_ids<T: Into<TranslationMemoryRef>>(
+            mut self,
+            translation_memories: impl IntoIterator<Item = T>,
+        ) -> Self {
+            self.body.translation_memory_ids = Some(
+                translation_memories
+                    .into_iter()
+                    .map(|t| t.into().0)
+                    .collect(),
+            );
+            self
+        }
+
+        /// Whether the order of the glossary IDs sets their priority.
+        pub fn glossary_priority_order_enabled(mut self, enabled: bool) -> Self {
+            self.body.glossary_priority_order_enabled = Some(enabled);
+            self
+        }
+
+        extra_body_parameters_setter!();
+    };
+}
+
+/// A pending request from [`DeepLClient::create_style_profile`].
+#[must_use = "a style profile is only created when you call .send().await"]
+pub struct CreateStyleProfile<'a> {
+    client: &'a DeepLClient,
+    body: StyleProfileBody,
+    extra: Map<String, Value>,
+}
+
+impl CreateStyleProfile<'_> {
+    style_profile_setters!("");
+
+    /// Create the style profile.
+    pub async fn send(self) -> Result<StyleProfile, Error> {
+        self.client
+            .send_with_extra(
+                Method::POST,
+                "/v3/style_profiles",
+                &self.body,
+                &self.extra,
+                RetryClass::Create,
+            )
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_style_profile`].
+#[must_use = "a style profile is only updated when you call .send().await"]
+pub struct UpdateStyleProfile<'a> {
+    client: &'a DeepLClient,
+    style_profile: StyleProfileRef,
+    body: StyleProfileBody,
+    extra: Map<String, Value>,
+}
+
+impl UpdateStyleProfile<'_> {
+    /// The new name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.body.name = Some(name.into());
+        self
+    }
+
+    style_profile_setters!(" An empty string clears it.");
+
+    /// Check the arguments, then update the style profile.
+    pub async fn send(self) -> Result<StyleProfile, Error> {
+        let path = style_profile_path(&self.style_profile)?;
+        self.client
+            .send_with_extra(
+                Method::PATCH,
+                &path,
+                &self.body,
                 &self.extra,
                 RetryClass::Full,
             )

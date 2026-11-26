@@ -8,7 +8,8 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
   context, model selection, and tag handling
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
-- **Write** (rephrase and correct), style rules, and translation-memory listing
+- **Write** (rephrase and correct), style rules, style profiles, and
+  translation-memory listing
 - **Languages and usage** lookup
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
@@ -92,7 +93,7 @@ let result = client
 - `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
   up to five of them. Use one or the other; both need `source_lang`.
 - `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
-- `style_profile(..)`: a style profile, by ID.
+- `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
 - `translation_memory(..)`: a translation memory, as its ID or a
   `TranslationMemory`; `translation_memory_threshold(..)` (0–100) needs it.
 - `extra_body_parameters(..)`: see [Configuration](#configuration).
@@ -423,6 +424,69 @@ are `None` in a list fetched without `detailed(true)`.
 Each method returns `Error::Argument` without sending a request for an empty
 style rule ID or instruction ID, an empty name, language, label or prompt, and
 a `source_language` that is an empty string.
+
+### Style profiles
+
+A style profile links glossaries, style rule lists and translation memories
+under one name. Apply one to a translation with `style_profile(..)`.
+
+```rust
+let profile = client
+    .create_style_profile("Legal, German")
+    .description("Contract wording for the German market")
+    .industry("Legal")
+    .glossary_ids([&glossary])
+    .style_rule_ids([&style_rule])
+    .glossary_priority_order_enabled(true)
+    .send()
+    .await?;
+
+let result = client
+    .translate_text("Hello", "DE")
+    .style_profile(&profile)
+    .send()
+    .await?;
+
+let profile = client
+    .update_style_profile(&profile)
+    .description("") // clears the description
+    .style_rule_ids(Vec::<&str>::new()) // unlinks all style rule lists
+    .send()
+    .await?;
+
+client.delete_style_profile(&profile).await?;
+```
+
+Methods take the style profile as its ID or a `StyleProfile`.
+
+| Method | Returns |
+|---|---|
+| `list_style_profiles()` with `page(..)` and `page_size(..)`; one page, newest first, by default page 0 with 10 profiles | `Vec<StyleProfile>` |
+| `create_style_profile(name)` with the options below | `StyleProfile` |
+| `get_style_profile(style_profile)` | `StyleProfile` |
+| `update_style_profile(style_profile)` with `name(..)` and the options below; sends only the fields set, `{}` if none | `StyleProfile` |
+| `delete_style_profile(style_profile)`; the linked resources are kept | `()` |
+
+Options of `create_style_profile` and `update_style_profile`:
+
+- `description(..)`, `industry(..)`: free text; in an update an empty string
+  clears it.
+- `glossary_ids(..)`: glossaries to link, as IDs or `MultilingualGlossaryInfo`s,
+  highest priority first.
+- `style_rule_ids(..)`: style rule lists, as IDs or `StyleRuleInfo`s.
+- `translation_memory_ids(..)`: translation memories, as IDs or
+  `TranslationMemory`s.
+- `glossary_priority_order_enabled(..)`: whether the order of the glossary IDs
+  sets their priority.
+- `extra_body_parameters(..)`.
+
+An ID list in an update replaces the linked list of that kind in full; an
+empty list unlinks all of them. List elements are sent as given; the API
+rejects IDs it cannot use. The create request is retried only when it was not
+sent, so a retry never creates a second profile.
+
+`get_style_profile`, `update_style_profile` and `delete_style_profile` return
+`Error::Argument` without sending a request for an empty style profile ID.
 
 ### Enum values
 

@@ -297,7 +297,11 @@ async fn a_response_that_does_not_parse_is_an_api_error() {
 #[tokio::test]
 async fn creates_retry_429_but_not_5xx() {
     // A 5xx means the server got the create, so repeating it is not safe.
-    for create_path in ["/v3/style_rules", "/v3/style_rules/s1/custom_instructions"] {
+    for create_path in [
+        "/v3/style_rules",
+        "/v3/style_rules/s1/custom_instructions",
+        "/v3/style_profiles",
+    ] {
         for (status, expected, should_retry) in [(429, 3, true), (503, 1, false)] {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
@@ -307,14 +311,14 @@ async fn creates_retry_429_but_not_5xx() {
                 .await;
             let rec = RecordingSleeper::default();
             let client = builder(&server.uri(), &rec).max_retries(2).build().unwrap();
-            let err = if create_path == "/v3/style_rules" {
-                client.create_style_rule("n", "en").send().await.map(|_| ())
-            } else {
-                client
+            let err = match create_path {
+                "/v3/style_rules" => client.create_style_rule("n", "en").send().await.map(|_| ()),
+                "/v3/style_profiles" => client.create_style_profile("n").send().await.map(|_| ()),
+                _ => client
                     .create_style_rule_custom_instruction("s1", "l", "p")
                     .send()
                     .await
-                    .map(|_| ())
+                    .map(|_| ()),
             }
             .unwrap_err();
             let label = format!("{create_path}: HTTP {status}");
