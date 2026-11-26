@@ -172,6 +172,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spoken terms: `create_spoken_terms`, `list_spoken_terms`,
+  `get_spoken_terms`, `update_spoken_terms`, `delete_spoken_terms`,
+  `get_spoken_terms_entries`, `replace_spoken_terms_list` and
+  `delete_spoken_terms_list`, with the `SpokenTerms`, `SpokenTermsList` and
+  `SpokenTermsEntries` models and `SpokenTermsRef`. Terms are trimmed and
+  checked before sending; `create_spoken_terms` is retried only when the
+  request was not sent.
+
 - Style profiles: `list_style_profiles`, `create_style_profile`,
   `get_style_profile`, `update_style_profile` and `delete_style_profile`, with
   the `StyleProfile` model. `create_style_profile` is retried only when the

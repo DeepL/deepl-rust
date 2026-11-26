@@ -353,7 +353,10 @@ impl GlossaryEntries {
     pub fn to_tsv(&self) -> Result<String, Error> {
         let mut lines = Vec::with_capacity(self.entries.len());
         for (source, target) in &self.entries {
-            let (source, target) = (check_term(source)?, check_term(target)?);
+            let (source, target) = (
+                check_term(source, "glossary term")?,
+                check_term(target, "glossary term")?,
+            );
             lines.push(format!("{source}\t{target}"));
         }
         Ok(lines.join("\n"))
@@ -416,19 +419,20 @@ impl<K: Into<String>, V: Into<String>, const N: usize> From<[(K, V); N]> for Glo
     }
 }
 
-/// Trim a glossary term and check what is left.
-fn check_term(term: &str) -> Result<&str, Error> {
+/// Trim a glossary or spoken term and check what is left; `kind` names it in
+/// the error.
+pub(crate) fn check_term<'a>(term: &'a str, kind: &str) -> Result<&'a str, Error> {
     let trimmed = term.trim();
     if trimmed.is_empty() {
         return Err(Error::Argument(format!(
-            "glossary term must not be empty: {term:?}"
+            "{kind} must not be empty: {term:?}"
         )));
     }
     let invalid =
         |c: char| matches!(c, '\u{0}'..='\u{1f}' | '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}');
     if trimmed.contains(invalid) {
         return Err(Error::Argument(format!(
-            "glossary term contains a control character: {trimmed:?}"
+            "{kind} contains a control character: {trimmed:?}"
         )));
     }
     Ok(trimmed)
@@ -660,6 +664,86 @@ pub struct StyleProfile {
 #[derive(Deserialize)]
 pub(crate) struct StyleProfileList {
     pub style_profiles: Vec<StyleProfile>,
+}
+
+/// The terms of one language in a spoken terms collection: the input of
+/// [`create_spoken_terms`](crate::DeepLClient::create_spoken_terms),
+/// [`update_spoken_terms`](crate::DeepLClient::update_spoken_terms) and
+/// [`replace_spoken_terms_list`](crate::DeepLClient::replace_spoken_terms_list),
+/// and what [`get_spoken_terms_entries`](crate::DeepLClient::get_spoken_terms_entries)
+/// returns.
+///
+/// Terms are checked when a request sends them: each term is trimmed, and what
+/// is left must not be empty or contain a control character (C0, C1, U+2028 or
+/// U+2029); otherwise the call returns [`Error::Argument`] without sending a
+/// request. The trimmed terms are sent, one per line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpokenTermsEntries {
+    /// The language code of the terms (e.g. `"en"`).
+    pub lang: String,
+    /// The terms.
+    pub entries: Vec<String>,
+}
+
+impl SpokenTermsEntries {
+    /// The terms `entries` for `lang`.
+    pub fn new<S: Into<String>>(
+        lang: impl Into<String>,
+        entries: impl IntoIterator<Item = S>,
+    ) -> Self {
+        Self {
+            lang: lang.into(),
+            entries: entries.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// One term list of a spoken terms collection without its terms: the language
+/// and how many terms it holds. Part of [`SpokenTerms`]; also returned by
+/// [`replace_spoken_terms_list`](crate::DeepLClient::replace_spoken_terms_list).
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct SpokenTermsList {
+    /// The language code of the list.
+    pub lang: String,
+    /// The number of terms in the list.
+    pub entry_count: u32,
+}
+
+/// A spoken terms collection's metadata, without the terms; fetch those with
+/// [`get_spoken_terms_entries`](crate::DeepLClient::get_spoken_terms_entries).
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct SpokenTerms {
+    /// The spoken terms collection ID.
+    pub spoken_terms_id: String,
+    /// The collection name.
+    pub name: String,
+    /// When the collection was created.
+    pub creation_time: DateTime<Utc>,
+    /// The collection's term lists, one per language.
+    pub term_lists: Vec<SpokenTermsList>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SpokenTermsCollectionList {
+    pub spoken_terms: Vec<SpokenTerms>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SpokenTermsEntriesWire {
+    pub lang: String,
+    pub entries: String,
+}
+
+impl From<SpokenTermsEntriesWire> for SpokenTermsEntries {
+    /// Split the newline-separated terms, dropping empty lines.
+    fn from(wire: SpokenTermsEntriesWire) -> Self {
+        Self::new(
+            wire.lang,
+            wire.entries.split('\n').filter(|t| !t.is_empty()),
+        )
+    }
 }
 
 /// A translation memory, as returned by `GET /v3/translation_memories`.
@@ -961,4 +1045,11 @@ resource_ref! {
     /// take one accept `impl Into<TranslationMemoryRef>`.
     pub struct TranslationMemoryRef;
     TranslationMemory => translation_memory_id
+}
+
+resource_ref! {
+    /// A spoken terms collection, by ID or as a [`SpokenTerms`]. Methods that
+    /// take one accept `impl Into<SpokenTermsRef>`.
+    pub struct SpokenTermsRef;
+    SpokenTerms => spoken_terms_id
 }

@@ -11,7 +11,7 @@
 
 use deepl::{
     DeepLClient, DocumentStatusCode, LanguageInclude, LanguageResourceName,
-    MultilingualGlossaryDictionaryEntries,
+    MultilingualGlossaryDictionaryEntries, SpokenTermsEntries,
 };
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
@@ -308,6 +308,78 @@ async fn live_style_profile_flow() {
         Err(e) => eprintln!("live style rule cleanup failed: {e}"),
     }
     outcome.expect("live style profile flow assertions should hold");
+}
+
+/// One spoken terms flow: create, get, list, update, get entries, replace a
+/// term list, delete a term list, delete.
+#[tokio::test]
+async fn live_spoken_terms_flow() {
+    let Some(client) = live_client() else { return };
+
+    let created = client
+        .create_spoken_terms(
+            unique_name("spokenTerms"),
+            [SpokenTermsEntries::new("en", ["DeepL", "webhook"])],
+        )
+        .send()
+        .await
+        .expect("live spoken terms create should succeed");
+    eprintln!("live spoken terms created: {}", created.spoken_terms_id);
+
+    // The body runs in its own task, so a failed assertion or panic in it
+    // still reaches the delete below.
+    let (c, st) = (client.clone(), created.clone());
+    let outcome = tokio::spawn(async move {
+        assert_eq!(st.term_lists.len(), 1);
+        assert_eq!(st.term_lists[0].entry_count, 2);
+
+        let fetched = c.get_spoken_terms(&st).await.unwrap();
+        assert_eq!(fetched.spoken_terms_id, st.spoken_terms_id);
+        let all = c.list_spoken_terms().await.unwrap();
+        assert!(all.iter().any(|x| x.spoken_terms_id == st.spoken_terms_id));
+
+        // The API takes at most one term list per create or update request.
+        let updated = c
+            .update_spoken_terms(&st)
+            .name(format!("{}-renamed", st.name))
+            .term_lists([SpokenTermsEntries::new("en", ["endpoint"])])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(updated.name, format!("{}-renamed", st.name));
+        assert_eq!(updated.term_lists[0].entry_count, 3);
+
+        let entries = c.get_spoken_terms_entries(&st, "en").await.unwrap();
+        assert_eq!(entries.lang, "en");
+        assert_eq!(entries.entries.len(), 3);
+        assert!(entries.entries.iter().any(|t| t == "endpoint"));
+
+        let replaced = c
+            .replace_spoken_terms_list(&st, SpokenTermsEntries::new("en", ["API"]))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replaced.lang, "en");
+        assert_eq!(replaced.entry_count, 1);
+
+        c.delete_spoken_terms_list(&st, "en").await.unwrap();
+        let after = c.get_spoken_terms(&st).await.unwrap();
+        assert!(after.term_lists.is_empty());
+
+        c.delete_spoken_terms(&st).await.unwrap();
+        assert!(matches!(
+            c.get_spoken_terms(&st).await,
+            Err(deepl::Error::NotFound { .. })
+        ));
+    })
+    .await;
+
+    // Delete by ID on every exit; not found means the flow already deleted it.
+    match client.delete_spoken_terms(&created).await {
+        Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+        Err(e) => eprintln!("live spoken terms cleanup failed: {e}"),
+    }
+    outcome.expect("live spoken terms flow assertions should hold");
 }
 
 #[tokio::test]

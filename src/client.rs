@@ -15,15 +15,16 @@ use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
-    ConfiguredRules, CustomInstruction, CustomInstructionRef, DictionaryEntriesList,
+    check_term, ConfiguredRules, CustomInstruction, CustomInstructionRef, DictionaryEntriesList,
     DocumentHandle, DocumentStatus, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
     LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
     MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef,
-    SentenceSplittingMode, StyleProfile, StyleProfileList, StyleProfileRef, StyleRuleInfo,
-    StyleRuleList, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslateResponse, TranslationMemory, TranslationMemoryList, TranslationMemoryRef, Usage,
-    WriteResponse, WriteResult, WritingStyle, WritingTone,
+    SentenceSplittingMode, SpokenTerms, SpokenTermsCollectionList, SpokenTermsEntries,
+    SpokenTermsEntriesWire, SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileList,
+    StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef, TagHandlingMode,
+    TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory, TranslationMemoryList,
+    TranslationMemoryRef, Usage, WriteResponse, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Wait between document status requests.
@@ -817,6 +818,148 @@ impl DeepLClient {
     ) -> Result<(), Error> {
         let path = style_profile_path(&style_profile.into())?;
         self.send_no_content(Method::DELETE, &path, &[]).await
+    }
+
+    /// Create a spoken terms collection named `name` with one term list per
+    /// language. Spoken terms improve how speech recognition transcribes the
+    /// given terms. Finish with [`CreateSpokenTerms::send`]. The request is
+    /// retried only when it was not sent, so a retry never creates a second
+    /// collection.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if a term
+    /// list has an empty language code or a term is invalid (see
+    /// [`SpokenTermsEntries`]).
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// use deepl::SpokenTermsEntries;
+    ///
+    /// let spoken_terms = client
+    ///     .create_spoken_terms(
+    ///         "Product names",
+    ///         [SpokenTermsEntries::new("en", ["DeepL", "webhook"])],
+    ///     )
+    ///     .send()
+    ///     .await?;
+    /// println!("{}", spoken_terms.spoken_terms_id);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn create_spoken_terms(
+        &self,
+        name: impl Into<String>,
+        term_lists: impl IntoIterator<Item = SpokenTermsEntries>,
+    ) -> CreateSpokenTerms<'_> {
+        CreateSpokenTerms {
+            client: self,
+            name: name.into(),
+            term_lists: term_lists.into_iter().collect(),
+            extra: Map::new(),
+        }
+    }
+
+    /// List all spoken terms collections, without their terms.
+    pub async fn list_spoken_terms(&self) -> Result<Vec<SpokenTerms>, Error> {
+        let wrapper: SpokenTermsCollectionList = self.get_json("/v3/spoken-terms", &[]).await?;
+        Ok(wrapper.spoken_terms)
+    }
+
+    /// Fetch a spoken terms collection's metadata, by ID or as a
+    /// [`SpokenTerms`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the spoken
+    /// terms ID is empty.
+    pub async fn get_spoken_terms(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+    ) -> Result<SpokenTerms, Error> {
+        let path = spoken_terms_path(&spoken_terms.into(), "")?;
+        self.get_json(&path, &[]).await
+    }
+
+    /// Change a spoken terms collection's name and merge terms into its term
+    /// lists (a list for a language the collection does not have yet is
+    /// created). Set what to change with [`UpdateSpokenTerms::name`] and
+    /// [`UpdateSpokenTerms::term_lists`]; only those are sent (`{}` if none).
+    /// Finish with [`UpdateSpokenTerms::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// spoken terms ID is empty, a term list has an empty language code, or a
+    /// term is invalid (see [`SpokenTermsEntries`]).
+    pub fn update_spoken_terms(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+    ) -> UpdateSpokenTerms<'_> {
+        UpdateSpokenTerms {
+            client: self,
+            spoken_terms: spoken_terms.into(),
+            name: None,
+            term_lists: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Delete a spoken terms collection, by ID or as a [`SpokenTerms`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the spoken
+    /// terms ID is empty.
+    pub async fn delete_spoken_terms(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+    ) -> Result<(), Error> {
+        let path = spoken_terms_path(&spoken_terms.into(), "")?;
+        self.send_no_content(Method::DELETE, &path, &[]).await
+    }
+
+    /// Fetch the terms of one language of a spoken terms collection.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the spoken
+    /// terms ID or `lang` is empty.
+    pub async fn get_spoken_terms_entries(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+        lang: impl AsRef<str>,
+    ) -> Result<SpokenTermsEntries, Error> {
+        let path = spoken_terms_path(&spoken_terms.into(), "/entries")?;
+        let lang = check_lang(lang.as_ref())?;
+        let wire: SpokenTermsEntriesWire = self.get_json(&path, &[("lang", lang)]).await?;
+        Ok(wire.into())
+    }
+
+    /// Replace the term list of one language of a spoken terms collection, or
+    /// add it if the collection has none for that language. Finish with
+    /// [`ReplaceSpokenTermsList::send`], which returns the list's
+    /// [`SpokenTermsList`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// spoken terms ID or the language code is empty, or a term is invalid
+    /// (see [`SpokenTermsEntries`]).
+    pub fn replace_spoken_terms_list(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+        entries: SpokenTermsEntries,
+    ) -> ReplaceSpokenTermsList<'_> {
+        ReplaceSpokenTermsList {
+            client: self,
+            spoken_terms: spoken_terms.into(),
+            entries,
+            extra: Map::new(),
+        }
+    }
+
+    /// Delete the term list of one language from a spoken terms collection.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the spoken
+    /// terms ID or `lang` is empty.
+    pub async fn delete_spoken_terms_list(
+        &self,
+        spoken_terms: impl Into<SpokenTermsRef>,
+        lang: impl AsRef<str>,
+    ) -> Result<(), Error> {
+        let path = spoken_terms_path(&spoken_terms.into(), "/term-lists")?;
+        let lang = check_lang(lang.as_ref())?;
+        self.send_no_content(Method::DELETE, &path, &[("lang", lang)])
+            .await
     }
 
     /// List the translation memories on the account.
@@ -2088,6 +2231,157 @@ impl UpdateStyleProfile<'_> {
                 &self.extra,
                 RetryClass::Full,
             )
+            .await
+    }
+}
+
+/// The path of a spoken terms collection, or of `suffix` below it; an empty ID
+/// is an argument error.
+fn spoken_terms_path(spoken_terms: &SpokenTermsRef, suffix: &str) -> Result<String, Error> {
+    if spoken_terms.0.is_empty() {
+        return Err(Error::Argument(
+            "spoken_terms must not be empty".to_string(),
+        ));
+    }
+    Ok(format!(
+        "/v3/spoken-terms/{}{suffix}",
+        segment(&spoken_terms.0)
+    ))
+}
+
+fn check_lang(lang: &str) -> Result<&str, Error> {
+    if lang.is_empty() {
+        return Err(Error::Argument("lang must not be empty".to_string()));
+    }
+    Ok(lang)
+}
+
+/// One term list as sent in a spoken terms request body.
+#[derive(Serialize)]
+struct SpokenTermsListBody<'a> {
+    lang: &'a str,
+    entries: String,
+}
+
+impl<'a> SpokenTermsListBody<'a> {
+    /// Check the language code and the terms; the trimmed terms are sent one
+    /// per line.
+    fn new(entries: &'a SpokenTermsEntries) -> Result<Self, Error> {
+        let lang = check_lang(&entries.lang)?;
+        let terms = entries
+            .entries
+            .iter()
+            .map(|t| check_term(t, "spoken term"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SpokenTermsListBody {
+            lang,
+            entries: terms.join("\n"),
+        })
+    }
+
+    fn all(term_lists: &'a [SpokenTermsEntries]) -> Result<Vec<Self>, Error> {
+        term_lists.iter().map(Self::new).collect()
+    }
+}
+
+#[derive(Serialize)]
+struct SpokenTermsBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    term_lists: Option<Vec<SpokenTermsListBody<'a>>>,
+}
+
+/// A pending request from [`DeepLClient::create_spoken_terms`].
+#[must_use = "a spoken terms collection is only created when you call .send().await"]
+pub struct CreateSpokenTerms<'a> {
+    client: &'a DeepLClient,
+    name: String,
+    term_lists: Vec<SpokenTermsEntries>,
+    extra: Map<String, Value>,
+}
+
+impl CreateSpokenTerms<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the collection.
+    pub async fn send(self) -> Result<SpokenTerms, Error> {
+        let body = SpokenTermsBody {
+            name: Some(&self.name),
+            term_lists: Some(SpokenTermsListBody::all(&self.term_lists)?),
+        };
+        self.client
+            .send_with_extra(
+                Method::POST,
+                "/v3/spoken-terms",
+                &body,
+                &self.extra,
+                RetryClass::Create,
+            )
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_spoken_terms`].
+#[must_use = "a spoken terms collection is only updated when you call .send().await"]
+pub struct UpdateSpokenTerms<'a> {
+    client: &'a DeepLClient,
+    spoken_terms: SpokenTermsRef,
+    name: Option<String>,
+    term_lists: Option<Vec<SpokenTermsEntries>>,
+    extra: Map<String, Value>,
+}
+
+impl UpdateSpokenTerms<'_> {
+    /// The new collection name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Term lists whose terms are merged into the collection's; a list for a
+    /// language the collection does not have yet is created.
+    pub fn term_lists(mut self, term_lists: impl IntoIterator<Item = SpokenTermsEntries>) -> Self {
+        self.term_lists = Some(term_lists.into_iter().collect());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then update the collection.
+    pub async fn send(self) -> Result<SpokenTerms, Error> {
+        let path = spoken_terms_path(&self.spoken_terms, "")?;
+        let body = SpokenTermsBody {
+            name: self.name.as_deref(),
+            term_lists: match &self.term_lists {
+                Some(lists) => Some(SpokenTermsListBody::all(lists)?),
+                None => None,
+            },
+        };
+        self.client
+            .send_with_extra(Method::PATCH, &path, &body, &self.extra, RetryClass::Full)
+            .await
+    }
+}
+
+/// A pending request from [`DeepLClient::replace_spoken_terms_list`].
+#[must_use = "a term list is only replaced when you call .send().await"]
+pub struct ReplaceSpokenTermsList<'a> {
+    client: &'a DeepLClient,
+    spoken_terms: SpokenTermsRef,
+    entries: SpokenTermsEntries,
+    extra: Map<String, Value>,
+}
+
+impl ReplaceSpokenTermsList<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then replace the term list.
+    pub async fn send(self) -> Result<SpokenTermsList, Error> {
+        let path = spoken_terms_path(&self.spoken_terms, "/term-lists")?;
+        let body = SpokenTermsListBody::new(&self.entries)?;
+        self.client
+            .send_with_extra(Method::PUT, &path, &body, &self.extra, RetryClass::Full)
             .await
     }
 }
