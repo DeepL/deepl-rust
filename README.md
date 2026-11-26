@@ -79,7 +79,7 @@ let result = client
     .formality(Formality::PreferMore)
     .tag_handling(TagHandlingMode::Html)
     .glossary(&glossary)          // a glossary ID or a `MultilingualGlossaryInfo`
-    .style_rule("style-rule-id")  // a style rule ID or a `StyleRule`
+    .style_rule("style-rule-id")  // a style rule ID or a `StyleRuleInfo`
     .send()
     .await?;
 ```
@@ -91,7 +91,7 @@ let result = client
   `splitting_tags(..)`, `non_splitting_tags(..)`, `ignore_tags(..)`.
 - `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
   up to five of them. Use one or the other; both need `source_lang`.
-- `style_rule(..)`: a style rule list, as its ID or a `StyleRule`.
+- `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
 - `style_profile(..)`: a style profile, by ID.
 - `translation_memory(..)`: a translation memory, as its ID or a
   `TranslationMemory`; `translation_memory_threshold(..)` (0–100) needs it.
@@ -364,6 +364,66 @@ U+2028, U+2029). Beyond that:
 `create_multilingual_glossary_from_csv` sends empty CSV content as given; the
 API rejects them.
 
+### Style rules
+
+A style rule list holds formatting and spelling rules for one language, plus
+custom instructions in free text. Apply one to a translation with
+`style_rule(..)`.
+
+```rust
+use std::collections::BTreeMap;
+use deepl::{ConfiguredRules, CustomInstructionInput};
+
+let rules: ConfiguredRules = BTreeMap::from([(
+    "dates_and_times".to_string(),
+    BTreeMap::from([("calendar_era".to_string(), "use_bc_and_ad".to_string())]),
+)]);
+let style_rule = client
+    .create_style_rule("My rules", "en")
+    .configured_rules(rules)
+    .custom_instructions([CustomInstructionInput::new("Tone", "Use a formal tone")])
+    .send()
+    .await?;
+
+let instruction = client
+    .create_style_rule_custom_instruction(&style_rule, "Units", "Use SI units")
+    .source_language("de")
+    .send()
+    .await?;
+
+let page = client.get_all_style_rules().detailed(true).send().await?;
+
+client.delete_style_rule_custom_instruction(&style_rule, &instruction).await?;
+client.delete_style_rule(&style_rule).await?;
+```
+
+Methods take the style rule list as its ID or a `StyleRuleInfo`, and the
+custom instruction as its ID or a `CustomInstruction`.
+
+| Method | Returns |
+|---|---|
+| `get_all_style_rules()` with `page(..)`, `page_size(..)` and `detailed(..)`; one page, by default page 0 with 10 lists | `Vec<StyleRuleInfo>` |
+| `create_style_rule(name, language)` with `configured_rules(..)` and `custom_instructions(..)` | `StyleRuleInfo` |
+| `get_style_rule(style_rule)` | `StyleRuleInfo` |
+| `update_style_rule_name(style_rule, name)` | `StyleRuleInfo` |
+| `update_style_rule_configured_rules(style_rule, configured_rules)`: replaces all configured rules | `StyleRuleInfo` |
+| `delete_style_rule(style_rule)` | `()` |
+| `create_style_rule_custom_instruction(style_rule, label, prompt)` with `source_language(..)` | `CustomInstruction` |
+| `get_style_rule_custom_instruction(style_rule, instruction)` | `CustomInstruction` |
+| `update_style_rule_custom_instruction(style_rule, instruction, label, prompt)` with `source_language(..)` | `CustomInstruction` |
+| `delete_style_rule_custom_instruction(style_rule, instruction)` | `()` |
+
+`get_all_style_rules` and the create and update methods return builders:
+finish them with `.send().await`; the create and update methods have
+`extra_body_parameters(..)`. `update_style_rule_configured_rules` sends the
+rules map itself as the body, so its extra parameters become further keys of
+that map. `configured_rules` and `custom_instructions` of a `StyleRuleInfo`
+are `None` in a list fetched without `detailed(true)`.
+
+Each method returns `Error::Argument` without sending a request for an empty
+style rule ID or instruction ID, an empty name, language, label or prompt, and
+a `source_language` that is an empty string.
+
 ### Enum values
 
 `Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
@@ -456,8 +516,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 
 Request builders whose method sends a body (`translate_text`,
 `translate_texts`, `translate_document`, `translate_document_upload`,
-`rephrase_text`, `rephrase_texts`, `correct_text`, `correct_texts`,
-`create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
+`rephrase_text`, `rephrase_texts`, `correct_text`, `correct_texts`, the
+glossary and style rule create and update methods) also take `extra_body_parameters(..)`: fields added to the
 body last, replacing a field the client sets, sent as given (`null` included).
 
 ### Retries
@@ -470,7 +530,7 @@ next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 
 Calls that create a resource (`create_multilingual_glossary`,
 `create_multilingual_glossary_from_csv`, `create_style_rule`,
-`add_custom_instruction`, `translate_document_upload`) are retried only when the request
+`create_style_rule_custom_instruction`, `translate_document_upload`) are retried only when the request
 was not sent: on HTTP 429 and on failures before the request was written
 (including a proxy that closes the connection before answering). For these
 calls `should_retry()` is false for a 5xx answer or a failure after sending,

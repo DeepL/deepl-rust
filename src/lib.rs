@@ -26,21 +26,23 @@ mod types;
 pub use auth::is_free_account_auth_key;
 pub use client::{
     CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleRule,
-    DeepLClient, DeepLClientBuilder, GetLanguagesForResource, NewCustomInstruction, RephraseText,
-    ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
-    TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
-    UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
-    UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName,
+    CreateStyleRuleCustomInstruction, CustomInstructionInput, DeepLClient, DeepLClientBuilder,
+    GetAllStyleRules, GetLanguagesForResource, RephraseText, ReplaceMultilingualGlossaryDictionary,
+    ReplaceMultilingualGlossaryDictionaryFromCsv, TranslateDocument, TranslateDocumentUpload,
+    TranslateDocumentWaitUntilDone, TranslateText, UpdateMultilingualGlossary,
+    UpdateMultilingualGlossaryDictionary, UpdateMultilingualGlossaryDictionaryFromCsv,
+    UpdateMultilingualGlossaryName, UpdateStyleRuleConfiguredRules,
+    UpdateStyleRuleCustomInstruction, UpdateStyleRuleName,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
-    CustomInstruction, DocumentHandle, DocumentStatus, DocumentStatusCode, Formality,
-    GlossaryEntries, GlossaryLanguagePair, Language, LanguageFeature, LanguageInclude,
-    LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
-    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    ConfiguredRules, CustomInstruction, CustomInstructionRef, DocumentHandle, DocumentStatus,
+    DocumentStatusCode, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
+    LanguageFeature, LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport,
+    ModelType, MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
-    StyleProfileRef, StyleRule, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
+    StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
     TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, UsageProduct, WriteResult,
     WritingStyle, WritingTone,
 };

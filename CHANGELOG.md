@@ -9,6 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** style rule methods follow the names of the other DeepL SDKs:
+  `list_style_rules` is now `get_all_style_rules`, `rename_style_rule` is
+  `update_style_rule_name`, `replace_configured_rules` is
+  `update_style_rule_configured_rules`, `add_custom_instruction` is
+  `create_style_rule_custom_instruction`, `get_custom_instruction` is
+  `get_style_rule_custom_instruction`, `replace_custom_instruction` is
+  `update_style_rule_custom_instruction` and `delete_custom_instruction` is
+  `delete_style_rule_custom_instruction`. They take the style rule as its ID
+  or a `StyleRuleInfo`, and the custom instruction as its ID or a
+  `CustomInstruction`. `get_all_style_rules`, the update methods and
+  `create_style_rule_custom_instruction` return request builders.
+- **Breaking:** `StyleRule` is now `StyleRuleInfo`; its `creation_time` and
+  `updated_time` are `chrono::DateTime<Utc>`, and `configured_rules` is a
+  `ConfiguredRules` map (category → rule → option) instead of a JSON value.
+  `NewCustomInstruction` is now `CustomInstructionInput`, built with
+  `CustomInstructionInput::new(label, prompt)`.
+- **Breaking:** `create_style_rule_custom_instruction` takes the label,
+  prompt and an optional `source_language(..)`, and returns the created
+  `CustomInstruction` instead of the style rule list;
+  `update_style_rule_custom_instruction` takes the same arguments.
+- **Breaking:** the style rule methods return `Error::Argument` without
+  sending a request for an empty style rule ID, instruction ID, name,
+  language, label or prompt, and for an empty `source_language`.
+- `update_style_rule_configured_rules` sends the rules map as the request
+  body, as the API expects, instead of wrapping it in a `configured_rules`
+  field.
+
 - **Breaking:** `rephrase_text` takes one text and its `send()` returns one
   `WriteResult`; the new `rephrase_texts` takes a list and returns
   `Vec<WriteResult>`. `RephraseText` has a type parameter for the result.
@@ -145,6 +172,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `get_all_style_rules` takes `page(..)` and `page_size(..)` as well as
+  `detailed(..)`.
+- `extra_body_parameters` on `update_style_rule_name`,
+  `update_style_rule_configured_rules`,
+  `create_style_rule_custom_instruction` and
+  `update_style_rule_custom_instruction`.
 - `correct_text` and `correct_texts` (`POST /v2/write/correct`): correct the
   grammar, spelling and punctuation of one text or a list, optionally into a
   `target_lang`. They return `WriteResult`s and take `extra_body_parameters`.

@@ -297,25 +297,31 @@ async fn a_response_that_does_not_parse_is_an_api_error() {
 #[tokio::test]
 async fn creates_retry_429_but_not_5xx() {
     // A 5xx means the server got the create, so repeating it is not safe.
-    for (status, expected, should_retry) in [(429, 3, true), (503, 1, false)] {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v3/style_rules"))
-            .respond_with(ResponseTemplate::new(status))
-            .mount(&server)
-            .await;
-        let rec = RecordingSleeper::default();
-        let err = builder(&server.uri(), &rec)
-            .max_retries(2)
-            .build()
-            .unwrap()
-            .create_style_rule("n", "en")
-            .send()
-            .await
+    for create_path in ["/v3/style_rules", "/v3/style_rules/s1/custom_instructions"] {
+        for (status, expected, should_retry) in [(429, 3, true), (503, 1, false)] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path(create_path))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+            let rec = RecordingSleeper::default();
+            let client = builder(&server.uri(), &rec).max_retries(2).build().unwrap();
+            let err = if create_path == "/v3/style_rules" {
+                client.create_style_rule("n", "en").send().await.map(|_| ())
+            } else {
+                client
+                    .create_style_rule_custom_instruction("s1", "l", "p")
+                    .send()
+                    .await
+                    .map(|_| ())
+            }
             .unwrap_err();
-        assert_eq!(requests(&server).await, expected, "HTTP {status}");
-        assert_eq!(err.status(), Some(status));
-        assert_eq!(err.should_retry(), should_retry, "HTTP {status}");
+            let label = format!("{create_path}: HTTP {status}");
+            assert_eq!(requests(&server).await, expected, "{label}");
+            assert_eq!(err.status(), Some(status), "{label}");
+            assert_eq!(err.should_retry(), should_retry, "{label}");
+        }
     }
 }
 
