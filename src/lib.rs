@@ -5,7 +5,7 @@
 //! tag handling, glossary, style, …), the read endpoints (languages, language
 //! resources, usage, glossary languages), document translation, multilingual glossary
 //! management, text improvement (write/rephrase), style rule lists, style
-//! profiles, and listing
+//! profiles, spoken terms, and listing
 //! translation memories.
 //!
 //! ```no_run
@@ -26,13 +26,14 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleProfile,
-    CreateStyleRule, CreateStyleRuleCustomInstruction, CustomInstructionInput, DeepLClient,
-    DeepLClientBuilder, GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles, RephraseText,
-    ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
-    TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
+    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateSpokenTerms,
+    CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction, CustomInstructionInput,
+    DeepLClient, DeepLClientBuilder, GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles,
+    RephraseText, ReplaceMultilingualGlossaryDictionary,
+    ReplaceMultilingualGlossaryDictionaryFromCsv, ReplaceSpokenTermsList, TranslateDocument,
+    TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
     UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
-    UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName,
+    UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName, UpdateSpokenTerms,
     UpdateStyleProfile, UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction,
     UpdateStyleRuleName,
 };
@@ -44,9 +45,10 @@ pub use types::{
     LanguageFeature, LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport,
     ModelType, MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
-    StyleProfile, StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode,
-    TagHandlingVersion, TextResult, TranslationMemory, TranslationMemoryRef, Usage, UsageDetail,
-    UsageProduct, WriteResult, WritingStyle, WritingTone,
+    SpokenTerms, SpokenTermsEntries, SpokenTermsList, SpokenTermsRef, StyleProfile,
+    StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
+    TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, UsageProduct, WriteResult,
+    WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

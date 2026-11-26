@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use deepl::{DeepLClient, DeepLClientBuilder, Error, Sleeper};
+use deepl::{DeepLClient, DeepLClientBuilder, Error, Sleeper, SpokenTermsEntries};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -301,6 +301,7 @@ async fn creates_retry_429_but_not_5xx() {
         "/v3/style_rules",
         "/v3/style_rules/s1/custom_instructions",
         "/v3/style_profiles",
+        "/v3/spoken-terms",
     ] {
         for (status, expected, should_retry) in [(429, 3, true), (503, 1, false)] {
             let server = MockServer::start().await;
@@ -314,6 +315,11 @@ async fn creates_retry_429_but_not_5xx() {
             let err = match create_path {
                 "/v3/style_rules" => client.create_style_rule("n", "en").send().await.map(|_| ()),
                 "/v3/style_profiles" => client.create_style_profile("n").send().await.map(|_| ()),
+                "/v3/spoken-terms" => client
+                    .create_spoken_terms("n", [SpokenTermsEntries::new("en", ["DeepL"])])
+                    .send()
+                    .await
+                    .map(|_| ()),
                 _ => client
                     .create_style_rule_custom_instruction("s1", "l", "p")
                     .send()

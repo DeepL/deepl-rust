@@ -8,8 +8,8 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
   context, model selection, and tag handling
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
-- **Write** (rephrase and correct), style rules, style profiles, and
-  translation-memory listing
+- **Write** (rephrase and correct), style rules, style profiles, spoken
+  terms, and translation-memory listing
 - **Languages and usage** lookup
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
@@ -487,6 +487,65 @@ sent, so a retry never creates a second profile.
 
 `get_style_profile`, `update_style_profile` and `delete_style_profile` return
 `Error::Argument` without sending a request for an empty style profile ID.
+
+### Spoken terms
+
+A spoken terms collection holds term lists, one per language, that improve
+how speech recognition transcribes those terms. A term list is a
+`SpokenTermsEntries`: a language code and its terms.
+
+```rust
+use deepl::SpokenTermsEntries;
+
+let spoken_terms = client
+    .create_spoken_terms(
+        "Product names",
+        [SpokenTermsEntries::new("en", ["DeepL", "webhook"])],
+    )
+    .send()
+    .await?;
+
+// Merge terms into a list (created if missing), or replace the list.
+client
+    .update_spoken_terms(&spoken_terms)
+    .term_lists([SpokenTermsEntries::new("en", ["endpoint"])])
+    .send()
+    .await?;
+client
+    .replace_spoken_terms_list(&spoken_terms, SpokenTermsEntries::new("de", ["Schnittstelle"]))
+    .send()
+    .await?;
+
+let entries = client.get_spoken_terms_entries(&spoken_terms, "en").await?;
+for term in &entries.entries {
+    println!("{term}");
+}
+
+client.delete_spoken_terms(&spoken_terms).await?;
+```
+
+Methods take the collection as its ID or a `SpokenTerms`.
+
+| Method | Returns |
+|---|---|
+| `create_spoken_terms(name, term_lists)` | `SpokenTerms` |
+| `list_spoken_terms()` | `Vec<SpokenTerms>` |
+| `get_spoken_terms(spoken_terms)` | `SpokenTerms` |
+| `update_spoken_terms(spoken_terms)` with `name(..)` and `term_lists(..)`: merges the terms; sends only the fields set, `{}` if none | `SpokenTerms` |
+| `get_spoken_terms_entries(spoken_terms, lang)` | `SpokenTermsEntries` |
+| `replace_spoken_terms_list(spoken_terms, entries)`: replaces the terms of one language, or adds the list | `SpokenTermsList` |
+| `delete_spoken_terms_list(spoken_terms, lang)` | `()` |
+| `delete_spoken_terms(spoken_terms)` | `()` |
+
+The create, update and replace methods return builders: finish them with
+`.send().await`; each has `extra_body_parameters(..)`. The create request is
+retried only when it was not sent, so a retry never creates a second
+collection.
+
+Each method returns `Error::Argument` without sending a request for an empty
+spoken terms ID, an empty language code, and an invalid term: each term is
+trimmed, and must then be non-empty and free of control characters (C0, C1,
+U+2028, U+2029). The trimmed terms are sent.
 
 ### Enum values
 
