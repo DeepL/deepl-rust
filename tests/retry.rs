@@ -407,6 +407,8 @@ enum Behaviour {
     PlainHttp,
     /// Answer CONNECT with 407, as a proxy that wants credentials.
     ProxyAuthRequired,
+    /// Read the request and never answer.
+    Hang,
 }
 
 /// A local TCP server; returns its address and the number of accepted connections.
@@ -424,7 +426,12 @@ async fn raw_server(behaviour: Behaviour) -> (String, Arc<AtomicUsize>) {
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 65536];
                 let _ = socket.read(&mut buf).await;
+                if let Behaviour::Hang = behaviour {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    return;
+                }
                 let answer: &[u8] = match behaviour {
+                    Behaviour::Hang => b"",
                     Behaviour::ResetAfterRequest => b"",
                     Behaviour::CutOffBody => {
                         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"char"
@@ -664,6 +671,64 @@ async fn an_unreachable_proxy_is_retried() {
         .await
         .unwrap_err();
     assert_eq!(rec.delays().len(), 1);
+    assert!(
+        matches!(
+            err,
+            Error::Connection {
+                should_retry: true,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_proxy_closing_before_answering_connect_is_retried_also_for_creates() {
+    let (addr, count) = raw_server(Behaviour::ResetAfterRequest).await;
+    let rec = RecordingSleeper::default();
+    let err = builder("https://api.deepl.com", &rec)
+        .proxy(format!("http://{addr}"))
+        .max_retries(2)
+        .build()
+        .unwrap()
+        .create_style_rule("n", "en")
+        .send()
+        .await
+        .unwrap_err();
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+    assert!(
+        matches!(
+            err,
+            Error::Connection {
+                should_retry: true,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_create_whose_connect_hangs_is_retried() {
+    // The proxy never answers CONNECT, so the attempt timer fires while connecting.
+    // Each attempt runs until its backoff deadline (1 s, then about 1.6 s).
+    let (addr, count) = raw_server(Behaviour::Hang).await;
+    let start = std::time::Instant::now();
+    let rec = RecordingSleeper::default();
+    let err = builder("https://api.deepl.com", &rec)
+        .proxy(format!("http://{addr}"))
+        .timeout(Duration::from_millis(100))
+        .max_retries(1)
+        .build()
+        .unwrap()
+        .create_style_rule("n", "en")
+        .send()
+        .await
+        .unwrap_err();
+    let elapsed = start.elapsed();
+    assert!(elapsed >= Duration::from_millis(1900), "{elapsed:?}");
+    assert_eq!(count.load(Ordering::SeqCst), 2);
     assert!(
         matches!(
             err,

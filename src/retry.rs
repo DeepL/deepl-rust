@@ -2,6 +2,9 @@ use std::error::Error as StdError;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use crate::error::{from_response, Error};
@@ -59,6 +62,73 @@ impl Backoff {
     }
 }
 
+/// Connection setup seen during one attempt: set by [`PhaseLayer`] around the
+/// HTTP client's connector, read when the attempt timer fires.
+#[derive(Debug, Default)]
+struct AttemptPhase {
+    connecting: AtomicBool,
+    connected: AtomicBool,
+}
+
+impl AttemptPhase {
+    /// A connection (TCP, proxy tunnel, TLS) was being set up and not finished,
+    /// so no request byte was written.
+    fn stuck_connecting(&self) -> bool {
+        self.connecting.load(Ordering::SeqCst) && !self.connected.load(Ordering::SeqCst)
+    }
+}
+
+tokio::task_local! {
+    static PHASE: Arc<AttemptPhase>;
+}
+
+/// Records on the current attempt when a new connection starts and when it is
+/// ready, so a timeout during connection setup counts as "request not sent".
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PhaseLayer;
+
+impl<S> tower_layer::Layer<S> for PhaseLayer {
+    type Service = PhaseService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        PhaseService { inner }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PhaseService<S> {
+    inner: S,
+}
+
+impl<S, Req> tower_service::Service<Req> for PhaseService<S>
+where
+    S: tower_service::Service<Req>,
+    S::Future: Send + 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<S::Response, S::Error>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: Req) -> Self::Future {
+        let phase = PHASE.try_with(Arc::clone).ok();
+        if let Some(phase) = &phase {
+            phase.connecting.store(true, Ordering::SeqCst);
+        }
+        let connecting = self.inner.call(req);
+        Box::pin(async move {
+            let result = connecting.await;
+            if let (Ok(_), Some(phase)) = (&result, phase) {
+                phase.connected.store(true, Ordering::SeqCst);
+            }
+            result
+        })
+    }
+}
+
 /// Which failures a call may retry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RetryClass {
@@ -94,8 +164,15 @@ fn classify(e: &reqwest::Error) -> Failure {
         // I/O error at all (native-tls). A proxy's non-2xx answer to CONNECT
         // carries no I/O error either.
         let kinds = io_kinds(e);
-        if kinds.is_empty() || kinds.contains(&io::ErrorKind::InvalidData) {
+        if kinds.contains(&io::ErrorKind::InvalidData) {
             return Failure::Fatal;
+        }
+        if kinds.is_empty() {
+            return if proxy_closed_before_answering(e) {
+                Failure::Unsent
+            } else {
+                Failure::Fatal
+            };
         }
         return Failure::Unsent;
     }
@@ -106,6 +183,20 @@ fn classify(e: &reqwest::Error) -> Failure {
         return Failure::Sent;
     }
     Failure::Fatal
+}
+
+/// hyper-util reports a proxy that closed the connection before answering
+/// CONNECT with a private error type that has no source; its message is the
+/// only thing that sets it apart from the proxy's error answers (407 and other
+/// non-2xx), which must not be retried.
+const PROXY_EOF_MESSAGE: &str = "tunnel error: unexpected end of file";
+
+fn proxy_closed_before_answering(e: &(dyn StdError + 'static)) -> bool {
+    let mut leaf = e;
+    while let Some(source) = leaf.source() {
+        leaf = source;
+    }
+    leaf.to_string() == PROXY_EOF_MESSAGE
 }
 
 /// The kinds of every I/O error below `e`, including I/O errors wrapped in
@@ -229,7 +320,8 @@ where
         let deadline = Instant::now() + wait;
         // The attempt may run until the backoff deadline if that is later.
         let attempt_timeout = settings.timeout.max(wait);
-        let attempt = async {
+        let phase = Arc::new(AttemptPhase::default());
+        let attempt = PHASE.scope(phase.clone(), async {
             match build().send().await {
                 Ok(resp) if resp.status().is_success() => match read(resp).await {
                     Ok(v) => Outcome::Done(v),
@@ -244,7 +336,7 @@ where
                 }
                 Err(e) => Outcome::Network(e),
             }
-        };
+        });
         let outcome = tokio::time::timeout(attempt_timeout, attempt)
             .await
             .unwrap_or(Outcome::TimedOut);
@@ -275,7 +367,7 @@ where
                 )
             }
             Outcome::TimedOut => {
-                let retry = class == RetryClass::Full;
+                let retry = class == RetryClass::Full || phase.stuck_connecting();
                 (
                     Error::Connection {
                         message: format!(

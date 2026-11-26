@@ -1253,7 +1253,8 @@ impl DeepLClientBuilder {
 
         let mut http = reqwest::Client::builder()
             .default_headers(headers)
-            .connect_timeout(self.timeout);
+            // The attempt timer in the retry loop bounds connection setup too.
+            .connector_layer(retry::PhaseLayer);
         if let Some(url) = self.proxy {
             let invalid = || {
                 Error::Argument(
