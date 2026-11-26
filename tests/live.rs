@@ -214,6 +214,102 @@ async fn live_multilingual_glossary_flow() {
     outcome.expect("live glossary flow assertions should hold");
 }
 
+/// One style profile flow: create with a linked style rule list, get, list,
+/// update, delete.
+#[tokio::test]
+async fn live_style_profile_flow() {
+    let Some(client) = live_client() else { return };
+
+    let rule = client
+        .create_style_rule(unique_name("styleProfileRule"), "de")
+        .send()
+        .await
+        .expect("live style rule create should succeed");
+    let created = client
+        .create_style_profile(unique_name("styleProfile"))
+        .description("Contract wording")
+        .style_rule_ids([&rule])
+        .send()
+        .await;
+
+    // The body runs in its own task, so a failed assertion or panic in it
+    // still reaches the deletes below.
+    let created_id = created.as_ref().ok().map(|p| p.style_profile_id.clone());
+    let (c, r) = (client.clone(), rule.clone());
+    let outcome = tokio::spawn(async move {
+        let p = created.expect("live style profile create should succeed");
+        eprintln!("live style profile created: {}", p.style_profile_id);
+        assert_eq!(p.description.as_deref(), Some("Contract wording"));
+        assert_eq!(p.style_rule_ids, [r.style_id.as_str()]);
+
+        // A new style profile can be briefly invisible.
+        let mut attempt = 0;
+        let fetched = loop {
+            match c.get_style_profile(&p).await {
+                Err(deepl::Error::NotFound { .. }) if attempt < 9 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
+        assert_eq!(fetched.style_profile_id, p.style_profile_id);
+        assert_eq!(fetched.style_rule_ids, [r.style_id.as_str()]);
+
+        let mut listed = false;
+        for page in 0..20 {
+            let profiles = c
+                .list_style_profiles()
+                .page(page)
+                .page_size(100)
+                .send()
+                .await
+                .unwrap();
+            listed = profiles
+                .iter()
+                .any(|x| x.style_profile_id == p.style_profile_id);
+            if listed || profiles.is_empty() {
+                break;
+            }
+        }
+        assert!(listed);
+
+        let updated = c
+            .update_style_profile(&p)
+            .name(format!("{}-renamed", p.name))
+            .description("")
+            .industry("Legal")
+            .style_rule_ids(Vec::<&str>::new())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(updated.name, format!("{}-renamed", p.name));
+        assert_eq!(updated.description, None);
+        assert_eq!(updated.industry.as_deref(), Some("Legal"));
+        assert!(updated.style_rule_ids.is_empty());
+
+        c.delete_style_profile(&p).await.unwrap();
+        assert!(matches!(
+            c.get_style_profile(&p).await,
+            Err(deepl::Error::NotFound { .. })
+        ));
+    })
+    .await;
+
+    // Delete by ID on every exit; not found means the flow already deleted it.
+    if let Some(id) = created_id {
+        match client.delete_style_profile(id).await {
+            Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+            Err(e) => eprintln!("live style profile cleanup failed: {e}"),
+        }
+    }
+    match client.delete_style_rule(&rule).await {
+        Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+        Err(e) => eprintln!("live style rule cleanup failed: {e}"),
+    }
+    outcome.expect("live style profile flow assertions should hold");
+}
+
 #[tokio::test]
 async fn live_write_rephrase_and_correct() {
     let Some(client) = live_client() else { return };

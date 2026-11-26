@@ -172,6 +172,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Style profiles: `list_style_profiles`, `create_style_profile`,
+  `get_style_profile`, `update_style_profile` and `delete_style_profile`, with
+  the `StyleProfile` model. `create_style_profile` is retried only when the
+  request was not sent.
+- `StyleProfileRef` accepts a `StyleProfile`, so `style_profile(..)` on
+  `translate_text` and `translate_document` takes the object as well as its ID.
+
 - `get_all_style_rules` takes `page(..)` and `page_size(..)` as well as
   `detailed(..)`.
 - `extra_body_parameters` on `update_style_rule_name`,

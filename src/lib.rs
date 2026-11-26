@@ -4,7 +4,8 @@
 //! auto-detection, text translation with the full option set (formality, model,
 //! tag handling, glossary, style, …), the read endpoints (languages, language
 //! resources, usage, glossary languages), document translation, multilingual glossary
-//! management, text improvement (write/rephrase), style rule lists, and listing
+//! management, text improvement (write/rephrase), style rule lists, style
+//! profiles, and listing
 //! translation memories.
 //!
 //! ```no_run
@@ -25,14 +26,15 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleRule,
-    CreateStyleRuleCustomInstruction, CustomInstructionInput, DeepLClient, DeepLClientBuilder,
-    GetAllStyleRules, GetLanguagesForResource, RephraseText, ReplaceMultilingualGlossaryDictionary,
-    ReplaceMultilingualGlossaryDictionaryFromCsv, TranslateDocument, TranslateDocumentUpload,
-    TranslateDocumentWaitUntilDone, TranslateText, UpdateMultilingualGlossary,
-    UpdateMultilingualGlossaryDictionary, UpdateMultilingualGlossaryDictionaryFromCsv,
-    UpdateMultilingualGlossaryName, UpdateStyleRuleConfiguredRules,
-    UpdateStyleRuleCustomInstruction, UpdateStyleRuleName,
+    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateStyleProfile,
+    CreateStyleRule, CreateStyleRuleCustomInstruction, CustomInstructionInput, DeepLClient,
+    DeepLClientBuilder, GetAllStyleRules, GetLanguagesForResource, ListStyleProfiles, RephraseText,
+    ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
+    TranslateDocument, TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
+    UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
+    UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName,
+    UpdateStyleProfile, UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction,
+    UpdateStyleRuleName,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
@@ -42,9 +44,9 @@ pub use types::{
     LanguageFeature, LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport,
     ModelType, MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
-    StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, UsageProduct, WriteResult,
-    WritingStyle, WritingTone,
+    StyleProfile, StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode,
+    TagHandlingVersion, TextResult, TranslationMemory, TranslationMemoryRef, Usage, UsageDetail,
+    UsageProduct, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

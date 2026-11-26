@@ -629,6 +629,39 @@ pub(crate) struct StyleRuleList {
     pub style_rules: Vec<StyleRuleInfo>,
 }
 
+/// A style profile: a named set of linked glossaries, style rule lists and
+/// translation memories that `translate_text` applies through
+/// [`TranslateText::style_profile`](crate::TranslateText::style_profile).
+#[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
+pub struct StyleProfile {
+    /// The style profile ID (the `style_profile_id` sent by `translate_text`).
+    pub style_profile_id: String,
+    /// The human-readable name.
+    pub name: String,
+    /// The free-text description, if the profile has one.
+    pub description: Option<String>,
+    /// The industry the profile is written for, if it has one.
+    pub industry: Option<String>,
+    /// The IDs of the linked glossaries, highest priority first.
+    pub glossary_ids: Vec<String>,
+    /// The IDs of the linked style rule lists.
+    pub style_rule_ids: Vec<String>,
+    /// The IDs of the linked translation memories.
+    pub translation_memory_ids: Vec<String>,
+    /// Whether the order of `glossary_ids` sets the glossaries' priority.
+    pub glossary_priority_order_enabled: bool,
+    /// When the profile was created.
+    pub creation_time: DateTime<Utc>,
+    /// When the profile was last changed.
+    pub updated_time: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StyleProfileList {
+    pub style_profiles: Vec<StyleProfile>,
+}
+
 /// A translation memory, as returned by `GET /v3/translation_memories`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TranslationMemory {
@@ -917,9 +950,10 @@ resource_ref! {
 }
 
 resource_ref! {
-    /// A style profile, by ID. Options that take one accept
-    /// `impl Into<StyleProfileRef>`.
+    /// A style profile, by ID or as a [`StyleProfile`]. Methods and options
+    /// that take one accept `impl Into<StyleProfileRef>`.
     pub struct StyleProfileRef;
+    StyleProfile => style_profile_id
 }
 
 resource_ref! {
