@@ -718,8 +718,9 @@ impl DocumentStatus {
     }
 }
 
-/// Consumption against a single usage limit (characters or documents).
-#[derive(Debug, Clone, Copy)]
+/// Consumption against a single usage limit (characters or minutes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UsageDetail {
     /// Amount used in the current billing period.
     pub count: u64,
@@ -728,50 +729,98 @@ pub struct UsageDetail {
 }
 
 impl UsageDetail {
-    /// Whether usage has reached or exceeded the limit. DeepL does not send a
-    /// flag for this; it is derived from `count`/`limit`, matching the official
-    /// SDKs.
+    /// Whether usage has reached or exceeded the limit (`count >= limit`).
+    /// The API does not send this flag; it is computed here.
     #[must_use]
     pub fn limit_reached(&self) -> bool {
         self.count >= self.limit
     }
 }
 
+/// Usage of one product in the current billing period, from the `products`
+/// list of `GET /v2/usage`. Every field is optional in the API.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct UsageProduct {
+    /// The product, e.g. `"translate"`, `"write"`, `"speechToText"`. A plain
+    /// string: the API may add values.
+    pub product_type: Option<String>,
+    /// The unit the product is billed in, e.g. `"characters"` or `"minutes"`.
+    pub billing_unit: Option<String>,
+    /// Units used by this API key.
+    pub api_key_unit_count: Option<u64>,
+    /// Units used by the whole account.
+    pub account_unit_count: Option<u64>,
+}
+
 /// Account usage for the current billing period, from `GET /v2/usage`.
 ///
-/// Which subtypes are present depends on the account: `character` is always
-/// returned; `document` and `team_document` only for accounts that meter them.
-#[derive(Debug, Clone)]
+/// The API's flat `*_count`/`*_limit` pairs are grouped into
+/// [`UsageDetail`]s. A detail is present only when the API returns both its
+/// count and its limit; fields the account does not have are `None`.
+/// `start_time` and `end_time` are `None` when missing or not a valid
+/// RFC 3339 time; the rest of the usage is still returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Usage {
-    /// Character translation usage.
+    /// Account-wide characters (translate and write).
     pub character: Option<UsageDetail>,
-    /// Per-account document usage.
-    pub document: Option<UsageDetail>,
-    /// Team-wide document usage.
-    pub team_document: Option<UsageDetail>,
+    /// Characters of this API key (translate and write).
+    pub api_key_character: Option<UsageDetail>,
+    /// Speech-to-text minutes.
+    pub speech_to_text_minutes: Option<UsageDetail>,
+    /// Speech-to-speech minutes.
+    pub speech_to_speech_minutes: Option<UsageDetail>,
+    /// Usage per product.
+    pub products: Option<Vec<UsageProduct>>,
+    /// Start of the current billing period.
+    pub start_time: Option<DateTime<Utc>>,
+    /// End of the current billing period.
+    pub end_time: Option<DateTime<Utc>>,
 }
 
 impl Usage {
-    /// Whether any present usage subtype has reached its limit.
+    /// Whether `character` or `api_key_character` has reached its limit.
+    /// Absent details and the speech minutes are not considered.
     #[must_use]
-    pub fn any_limit_reached(&self) -> bool {
-        [self.character, self.document, self.team_document]
+    pub fn any_character_limit_reached(&self) -> bool {
+        [self.character, self.api_key_character]
             .into_iter()
             .flatten()
             .any(|d| d.limit_reached())
     }
 }
 
-/// Flat wire shape of `GET /v2/usage`; grouped into [`Usage`] subtypes on
-/// deserialize. A subtype is present only when both its count and limit are.
+/// Flat wire shape of `GET /v2/usage`; grouped into [`Usage`] on deserialize.
 #[derive(Deserialize)]
 struct UsageWire {
     character_count: Option<u64>,
     character_limit: Option<u64>,
-    document_count: Option<u64>,
-    document_limit: Option<u64>,
-    team_document_count: Option<u64>,
-    team_document_limit: Option<u64>,
+    api_key_character_count: Option<u64>,
+    api_key_character_limit: Option<u64>,
+    speech_to_text_minutes_count: Option<u64>,
+    speech_to_text_minutes_limit: Option<u64>,
+    speech_to_speech_minutes_count: Option<u64>,
+    speech_to_speech_minutes_limit: Option<u64>,
+    products: Option<Vec<UsageProduct>>,
+    #[serde(default, deserialize_with = "lenient_time")]
+    start_time: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "lenient_time")]
+    end_time: Option<DateTime<Utc>>,
+}
+
+/// Reads an RFC 3339 time; a missing, non-string or unparseable value is
+/// `None` instead of failing the whole response (B8: usage is parsed
+/// tolerantly).
+fn lenient_time<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.with_timezone(&Utc)))
 }
 
 fn usage_detail(count: Option<u64>, limit: Option<u64>) -> Option<UsageDetail> {
@@ -789,8 +838,18 @@ impl<'de> Deserialize<'de> for Usage {
         let w = UsageWire::deserialize(deserializer)?;
         Ok(Usage {
             character: usage_detail(w.character_count, w.character_limit),
-            document: usage_detail(w.document_count, w.document_limit),
-            team_document: usage_detail(w.team_document_count, w.team_document_limit),
+            api_key_character: usage_detail(w.api_key_character_count, w.api_key_character_limit),
+            speech_to_text_minutes: usage_detail(
+                w.speech_to_text_minutes_count,
+                w.speech_to_text_minutes_limit,
+            ),
+            speech_to_speech_minutes: usage_detail(
+                w.speech_to_speech_minutes_count,
+                w.speech_to_speech_minutes_limit,
+            ),
+            products: w.products,
+            start_time: w.start_time,
+            end_time: w.end_time,
         })
     }
 }

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `Usage` follows the API's usage response: new
+  `api_key_character`, `speech_to_text_minutes`, `speech_to_speech_minutes`,
+  `products` (`UsageProduct`), `start_time` and `end_time`.
+  `any_limit_reached()` is now `any_character_limit_reached()` and considers
+  `character` and `api_key_character` only. `Usage`, `UsageDetail` and
+  `UsageProduct` are `#[non_exhaustive]`.
 - **Breaking:** `DeepL` is now `DeepLClient` and `DeepLBuilder` is
   `DeepLClientBuilder`. `DeepLClient::new` returns `Result`.
 - **Breaking:** `Error` is reworked: `Authorization` (401 and 403), `NotFound`
@@ -111,6 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **Breaking:** `Usage::document` and `Usage::team_document`; the API returns
+  these counts for no current account.
 - **Breaking:** `upload_document`, `DocumentUpload`, `document_status`,
   `download_document` and `translate_document_from_path`; see the new
   document methods.

@@ -41,8 +41,8 @@ pub use types::{
     MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
     StyleProfileRef, StyleRule, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, WriteResult, WritingStyle,
-    WritingTone,
+    TranslationMemory, TranslationMemoryRef, Usage, UsageDetail, UsageProduct, WriteResult,
+    WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.
