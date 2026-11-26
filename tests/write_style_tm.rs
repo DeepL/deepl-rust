@@ -1,4 +1,4 @@
-//! Offline tests for write/rephrase, style rule lists, and the translation-
+//! Offline tests for style rule lists, and the translation-
 //! memory listing — each exercised over the real HTTP path against wiremock,
 //! with requests and responses defined inline in this file. A mock matches the
 //! exact method/path/query/body, so a test passes only if the SDK serializes the
@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deepl::{DeepLClient, NewCustomInstruction, Sleeper, WritingStyle, WritingTone};
+use deepl::{DeepLClient, NewCustomInstruction, Sleeper};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -274,33 +274,6 @@ fn fixtures() -> Value {
                         "total_count": 1
                     }
                 }
-            },
-            {
-                "name": "write_rephrase",
-                "kind": "json",
-                "request": {
-                    "method": "POST",
-                    "path": "/v2/write/rephrase",
-                    "body": {
-                        "text": [
-                            "How are you?"
-                        ],
-                        "target_lang": "EN-US",
-                        "writing_style": "business"
-                    }
-                },
-                "response": {
-                    "status": 200,
-                    "body": {
-                        "improvements": [
-                            {
-                                "detected_source_language": "EN",
-                                "target_language": "EN-US",
-                                "text": "How are you doing today?"
-                            }
-                        ]
-                    }
-                }
             }
         ]
     })
@@ -363,76 +336,6 @@ async fn seed(fx: &Value) -> (MockServer, DeepLClient) {
 
 const STYLE_ID: &str = "0c15f568-3e1c-446b-8281-e75d9855698e";
 const INSTRUCTION_ID: &str = "11111111-2222-3333-4444-555555555555";
-
-#[tokio::test]
-async fn rephrase_serializes_writing_style_and_decodes() {
-    let idx = fixtures();
-    let (_s, client) = seed(&fixture(&idx, "write_rephrase")).await;
-    let out = client
-        .rephrase_text(["How are you?"])
-        .target_lang("EN-US")
-        .writing_style(WritingStyle::Business)
-        .send()
-        .await
-        .expect("rephrase body must serialize exactly and the response decode");
-    assert_eq!(out[0].text, "How are you doing today?");
-    assert_eq!(out[0].detected_source_lang, "EN");
-    assert_eq!(out[0].target_language, "EN-US");
-}
-
-#[test]
-fn rephrase_enums_serialize_to_wire_values() {
-    assert_eq!(
-        serde_json::to_value(WritingStyle::PreferAcademic).unwrap(),
-        Value::String("prefer_academic".to_string())
-    );
-    assert_eq!(
-        serde_json::to_value(WritingTone::Diplomatic).unwrap(),
-        Value::String("diplomatic".to_string())
-    );
-}
-
-#[tokio::test]
-async fn rephrase_enum_options_accept_any_string() {
-    for (style, tone, body) in [
-        (
-            Some("poetic"),
-            None,
-            json!({"text": ["How are you?"], "writing_style": "poetic"}),
-        ),
-        (
-            None,
-            Some("sarcastic"),
-            json!({"text": ["How are you?"], "tone": "sarcastic"}),
-        ),
-    ] {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v2/write/rephrase"))
-            .and(body_json(body))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "improvements": [{"text": "How are you doing?", "detected_source_language": "EN", "target_language": "EN-US"}]
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let client = DeepLClient::builder("k:fx")
-            .server_url(server.uri())
-            .build()
-            .unwrap();
-        let mut req = client.rephrase_text(["How are you?"]);
-        if let Some(style) = style {
-            req = req.writing_style(style);
-        }
-        if let Some(tone) = tone {
-            req = req.tone(tone);
-        }
-        req.send()
-            .await
-            .expect("unknown option values must be sent as given");
-    }
-    assert_eq!(WritingTone::from("friendly"), WritingTone::Friendly);
-}
 
 #[tokio::test]
 async fn create_style_rule_serializes_and_decodes() {

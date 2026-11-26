@@ -215,18 +215,25 @@ async fn live_multilingual_glossary_flow() {
 }
 
 #[tokio::test]
-async fn live_rephrase_text() {
+async fn live_write_rephrase_and_correct() {
     let Some(client) = live_client() else { return };
 
-    let out = client
-        .rephrase_text(["This is a sentence that could be written more clearly."])
+    let rephrased = client
+        .rephrase_text("This is a sentence that could be written more clearly.")
         .send()
         .await
         .expect("live rephrase should succeed");
+    assert!(!rephrased.text.is_empty());
+    eprintln!("live rephrase: {rephrased:?}");
 
-    assert_eq!(out.len(), 1);
-    assert!(!out[0].text.is_empty());
-    eprintln!("live rephrase: {:?}", out[0].text);
+    let corrected = client
+        .correct_texts(["This sentense has a mistake.", "And this one to."])
+        .target_lang("en-US")
+        .send()
+        .await
+        .expect("live correct should succeed");
+    assert_eq!(corrected.len(), 2);
+    eprintln!("live correct: {corrected:?}");
 }
 
 /// A minimal forward proxy for one test: answers CONNECT with 200 and relays

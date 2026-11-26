@@ -8,7 +8,7 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
   context, model selection, and tag handling
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
-- **Write / rephrase**, style rules, and translation-memory listing
+- **Write** (rephrase and correct), style rules, and translation-memory listing
 - **Languages and usage** lookup
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
@@ -254,18 +254,33 @@ if usage.any_character_limit_reached() {
   is true when `character` or `api_key_character` has reached its limit; the
   speech minutes are not considered.
 
-### Improving text (write/rephrase)
+### Improving text (write)
+
+`rephrase_text` rewrites a text, optionally in a writing style or a tone (the
+API rejects a request that sets both); `correct_text` fixes its grammar,
+spelling and punctuation. Without `target_lang` the text keeps its language.
+`rephrase_texts` and `correct_texts` take a list and return one `WriteResult`
+per text, in input order. `send()` returns `Error::Argument` without sending
+a request for an empty text or an empty `target_lang`.
 
 ```rust
 use deepl::{WritingStyle, WritingTone};
 
 let improved = client
-    .rephrase_text(["How are you?"])
+    .rephrase_text("How are you?")
     .target_lang("EN-US")
     .writing_style(WritingStyle::Business) // or .tone(WritingTone::Confident)
     .send()
     .await?;
-println!("{}", improved[0].text);
+println!("{}", improved.text);
+
+let corrected = client
+    .correct_texts(["How are yuo?", "I has a cat."])
+    .send()
+    .await?;
+for result in &corrected {
+    println!("{} ({})", result.text, result.detected_source_language);
+}
 ```
 
 ### Glossaries
@@ -441,7 +456,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 
 Request builders whose method sends a body (`translate_text`,
 `translate_texts`, `translate_document`, `translate_document_upload`,
-`rephrase_text`, `create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
+`rephrase_text`, `rephrase_texts`, `correct_text`, `correct_texts`,
+`create_style_rule`) also take `extra_body_parameters(..)`: fields added to the
 body last, replacing a field the client sets, sent as given (`null` included).
 
 ### Retries
