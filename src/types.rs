@@ -1,4 +1,7 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
 
 /// Defines an open enum: known wire values map to variants, any other string
 /// lands in `Other`, so a value the API adds later never fails a call.
@@ -199,69 +202,216 @@ pub(crate) struct GlossaryLanguagePairs {
     pub supported_languages: Vec<GlossaryLanguagePair>,
 }
 
-open_enum! {
-    /// The format of the `entries` string supplied when creating or replacing a
-    /// glossary dictionary (the `entries_format` field).
-    pub enum EntriesFormat {
-        /// Tab-separated `source<TAB>target` pairs, one per line.
-        Tsv => "tsv",
-        /// Comma-separated `source,target` pairs, one per line.
-        Csv => "csv",
+/// Source/target term pairs of one glossary dictionary, in insertion order.
+///
+/// Build it from pairs (`GlossaryEntries::from([("Hello", "Hallo")])`, or
+/// `collect()` an iterator of pairs) or parse it from TSV with
+/// [`from_tsv`](Self::from_tsv). Adding a source term that is already present
+/// replaces its target.
+///
+/// Terms are checked when a request sends them: each term is trimmed, and what
+/// is left must not be empty or contain a control character (C0, C1, U+2028 or
+/// U+2029); otherwise the call returns [`Error::Argument`] without sending a
+/// request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GlossaryEntries {
+    entries: Vec<(String, String)>,
+}
+
+impl GlossaryEntries {
+    /// No entries.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Parse TSV: one `source<TAB>target` pair per line; empty lines are
+    /// skipped.
+    ///
+    /// Returns [`Error::Argument`] for a line without exactly one tab, or a
+    /// source term that appears twice.
+    pub fn from_tsv(tsv: &str) -> Result<Self, Error> {
+        let mut entries = Self::new();
+        for line in tsv.split("\r\n").flat_map(|l| l.split(['\n', '\r'])) {
+            if line.is_empty() {
+                continue;
+            }
+            let mut parts = line.split('\t');
+            let (Some(source), Some(target), None) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(Error::Argument(format!(
+                    "glossary entry must contain exactly one tab: {line:?}"
+                )));
+            };
+            if entries.get(source).is_some() {
+                return Err(Error::Argument(format!(
+                    "duplicate source term in glossary entries: {source:?}"
+                )));
+            }
+            entries.insert(source, target);
+        }
+        Ok(entries)
+    }
+
+    /// Write the entries as TSV, one `source<TAB>target` pair per line, each
+    /// term trimmed.
+    ///
+    /// Returns [`Error::Argument`] if a term is empty after trimming or
+    /// contains a control character.
+    pub fn to_tsv(&self) -> Result<String, Error> {
+        let mut lines = Vec::with_capacity(self.entries.len());
+        for (source, target) in &self.entries {
+            let (source, target) = (check_term(source)?, check_term(target)?);
+            lines.push(format!("{source}\t{target}"));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    /// Add a pair; an existing source term gets the new target, which is
+    /// returned in place of the old one.
+    pub fn insert(
+        &mut self,
+        source: impl Into<String>,
+        target: impl Into<String>,
+    ) -> Option<String> {
+        let (source, target) = (source.into(), target.into());
+        match self.entries.iter_mut().find(|(s, _)| *s == source) {
+            Some((_, old)) => Some(std::mem::replace(old, target)),
+            None => {
+                self.entries.push((source, target));
+                None
+            }
+        }
+    }
+
+    /// The target term for `source`, if present.
+    pub fn get(&self, source: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(s, _)| s == source)
+            .map(|(_, t)| t.as_str())
+    }
+
+    /// The pairs, in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.entries.iter().map(|(s, t)| (s.as_str(), t.as_str()))
+    }
+
+    /// The number of pairs.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether there are no pairs.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
-/// A glossary dictionary for one translation direction, carrying its entries.
-///
-/// Used both as request input (create / replace a dictionary) and as the body
-/// returned by [`crate::DeepLClient::get_glossary_entries`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GlossaryDictionary {
+impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for GlossaryEntries {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut entries = Self::new();
+        for (source, target) in iter {
+            entries.insert(source, target);
+        }
+        entries
+    }
+}
+
+impl<K: Into<String>, V: Into<String>, const N: usize> From<[(K, V); N]> for GlossaryEntries {
+    fn from(pairs: [(K, V); N]) -> Self {
+        pairs.into_iter().collect()
+    }
+}
+
+/// Trim a glossary term and check what is left.
+fn check_term(term: &str) -> Result<&str, Error> {
+    let trimmed = term.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Argument(format!(
+            "glossary term must not be empty: {term:?}"
+        )));
+    }
+    let invalid =
+        |c: char| matches!(c, '\u{0}'..='\u{1f}' | '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}');
+    if trimmed.contains(invalid) {
+        return Err(Error::Argument(format!(
+            "glossary term contains a control character: {trimmed:?}"
+        )));
+    }
+    Ok(trimmed)
+}
+
+/// One glossary dictionary with its entries: the input of the glossary create,
+/// update and replace calls, and what
+/// [`get_multilingual_glossary_dictionary_entries`](crate::DeepLClient::get_multilingual_glossary_dictionary_entries)
+/// returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultilingualGlossaryDictionaryEntries {
     /// The source language code (e.g. `"en"`).
     pub source_lang: String,
     /// The target language code (e.g. `"de"`).
     pub target_lang: String,
-    /// The entries, encoded per [`entries_format`](Self::entries_format).
-    pub entries: String,
-    /// How [`entries`](Self::entries) is encoded.
-    pub entries_format: EntriesFormat,
+    /// The entries.
+    pub entries: GlossaryEntries,
 }
 
-/// Metadata for one dictionary within a glossary: the language pair and how
-/// many entries it holds (no entries themselves). Returned inside [`Glossary`]
-/// and by [`crate::DeepLClient::replace_glossary_dictionary`].
+impl MultilingualGlossaryDictionaryEntries {
+    /// A dictionary for `source_lang` to `target_lang`.
+    pub fn new(
+        source_lang: impl Into<String>,
+        target_lang: impl Into<String>,
+        entries: impl Into<GlossaryEntries>,
+    ) -> Self {
+        Self {
+            source_lang: source_lang.into(),
+            target_lang: target_lang.into(),
+            entries: entries.into(),
+        }
+    }
+}
+
+/// One dictionary of a glossary without its entries: the language pair and how
+/// many entries it holds. Part of [`MultilingualGlossaryInfo`]; also returned by
+/// [`replace_multilingual_glossary_dictionary`](crate::DeepLClient::replace_multilingual_glossary_dictionary).
 #[derive(Debug, Clone, Deserialize)]
-pub struct GlossaryDictionaryInfo {
+pub struct MultilingualGlossaryDictionaryInfo {
     /// The dictionary's source language code.
     pub source_lang: String,
     /// The dictionary's target language code.
     pub target_lang: String,
     /// The number of entries in the dictionary.
-    pub entry_count: u64,
+    pub entry_count: u32,
 }
 
-/// A multilingual (v3) glossary's metadata, as returned by the glossary
-/// endpoints. The entries themselves are fetched separately via
-/// [`crate::DeepLClient::get_glossary_entries`].
+/// A multilingual glossary's metadata, without entries; fetch those with
+/// [`get_multilingual_glossary_dictionary_entries`](crate::DeepLClient::get_multilingual_glossary_dictionary_entries).
 #[derive(Debug, Clone, Deserialize)]
-pub struct Glossary {
-    /// The server-assigned glossary ID (a UUID).
+pub struct MultilingualGlossaryInfo {
+    /// The glossary ID.
     pub glossary_id: String,
-    /// The human-readable glossary name.
+    /// The glossary name.
     pub name: String,
-    /// Per-direction dictionary metadata.
-    pub dictionaries: Vec<GlossaryDictionaryInfo>,
-    /// The ISO-8601 creation timestamp, as returned by the API.
-    pub creation_time: String,
+    /// The glossary's dictionaries, one per language pair.
+    pub dictionaries: Vec<MultilingualGlossaryDictionaryInfo>,
+    /// When the glossary was created.
+    pub creation_time: DateTime<Utc>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct GlossaryList {
-    pub glossaries: Vec<Glossary>,
+pub(crate) struct MultilingualGlossaryList {
+    pub glossaries: Vec<MultilingualGlossaryInfo>,
 }
 
 #[derive(Deserialize)]
-pub(crate) struct GlossaryEntriesResponse {
-    pub dictionaries: Vec<GlossaryDictionary>,
+pub(crate) struct DictionaryEntriesList {
+    pub dictionaries: Vec<DictionaryEntriesWire>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DictionaryEntriesWire {
+    pub source_lang: String,
+    pub target_lang: String,
+    pub entries: String,
 }
 
 open_enum! {
@@ -585,10 +735,11 @@ macro_rules! resource_ref {
 }
 
 resource_ref! {
-    /// A multilingual glossary, by ID or as a [`Glossary`]. Options that take
-    /// one accept `impl Into<MultilingualGlossaryRef>`.
+    /// A multilingual glossary, by ID or as a [`MultilingualGlossaryInfo`].
+    /// Methods and options that take one accept
+    /// `impl Into<MultilingualGlossaryRef>`.
     pub struct MultilingualGlossaryRef;
-    Glossary => glossary_id
+    MultilingualGlossaryInfo => glossary_id
 }
 
 resource_ref! {

@@ -9,7 +9,7 @@
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 
-use deepl::{DeepLClient, DocumentStatusCode, EntriesFormat, GlossaryDictionary};
+use deepl::{DeepLClient, DocumentStatusCode, MultilingualGlossaryDictionaryEntries};
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
 fn live_client() -> Option<DeepLClient> {
@@ -122,48 +122,66 @@ async fn live_document_round_trip_en_to_de() {
     let _ = std::fs::remove_file(&output);
 }
 
+/// One glossary resource flow: create, get, list, get entries, replace a
+/// dictionary, delete. The other glossary methods send the same requests with
+/// other parameters and are covered by the offline tests.
 #[tokio::test]
-async fn live_glossary_crud_en_de() {
+async fn live_multilingual_glossary_flow() {
     let Some(client) = live_client() else { return };
 
-    let dictionary = GlossaryDictionary {
-        source_lang: "en".to_string(),
-        target_lang: "de".to_string(),
-        entries: "Hello\tGuten Tag".to_string(),
-        entries_format: EntriesFormat::Tsv,
-    };
-
-    // Create.
     let created = client
-        .create_glossary(unique_name("glossary"), vec![dictionary])
+        .create_multilingual_glossary(
+            unique_name("glossary"),
+            [MultilingualGlossaryDictionaryEntries::new(
+                "en",
+                "de",
+                [("Hello", "Guten Tag")],
+            )],
+        )
+        .send()
         .await
         .expect("live glossary create should succeed");
-    assert!(!created.glossary_id.is_empty());
-    assert!(created.name.starts_with("sdktest-rust-"));
     eprintln!("live glossary created: {}", created.glossary_id);
 
-    // Get + list see it, then delete it — wrapped so cleanup always runs.
-    let result = async {
-        let fetched = client.get_glossary(&created.glossary_id).await?;
-        assert_eq!(fetched.glossary_id, created.glossary_id);
+    // The body runs in its own task, so a failed assertion or panic in it
+    // still reaches the delete below.
+    let (c, g) = (client.clone(), created.clone());
+    let outcome = tokio::spawn(async move {
+        let fetched = c.get_multilingual_glossary(&g).await.unwrap();
+        assert_eq!(fetched.glossary_id, g.glossary_id);
+        let all = c.list_multilingual_glossaries().await.unwrap();
+        assert!(all.iter().any(|x| x.glossary_id == g.glossary_id));
 
-        let entries = client
-            .get_glossary_entries(&created.glossary_id, "en", "de")
-            .await?;
-        assert!(entries.entries.contains("Hello"));
+        let entries = c
+            .get_multilingual_glossary_dictionary_entries(&g, "en", "de")
+            .await
+            .unwrap();
+        assert_eq!(entries.entries.get("Hello"), Some("Guten Tag"));
 
-        let all = client.list_glossaries().await?;
-        assert!(all.iter().any(|g| g.glossary_id == created.glossary_id));
-        Ok::<(), deepl::Error>(())
-    }
+        let replaced = c
+            .replace_multilingual_glossary_dictionary(
+                &g,
+                MultilingualGlossaryDictionaryEntries::new(
+                    "en",
+                    "de",
+                    [("Thanks", "Danke"), ("Yes", "Ja")],
+                ),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(replaced.entry_count, 2);
+
+        c.delete_multilingual_glossary(&g).await.unwrap();
+    })
     .await;
 
-    client
-        .delete_glossary(&created.glossary_id)
-        .await
-        .expect("live glossary cleanup (delete) should succeed");
-
-    result.expect("live glossary get/entries/list assertions should hold");
+    // Delete by ID on every exit; not found means the flow already deleted it.
+    match client.delete_multilingual_glossary(&created).await {
+        Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+        Err(e) => eprintln!("live glossary cleanup failed: {e}"),
+    }
+    outcome.expect("live glossary flow assertions should hold");
 }
 
 #[tokio::test]

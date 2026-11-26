@@ -15,9 +15,10 @@ use crate::auth::AuthKey;
 use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
-    CustomInstruction, DocumentHandle, DocumentStatus, Formality, Glossary, GlossaryDictionary,
-    GlossaryDictionaryInfo, GlossaryEntriesResponse, GlossaryLanguagePair, GlossaryLanguagePairs,
-    GlossaryList, Language, ModelType, MultilingualGlossaryRef, RephraseResponse,
+    CustomInstruction, DictionaryEntriesList, DocumentHandle, DocumentStatus, Formality,
+    GlossaryEntries, GlossaryLanguagePair, GlossaryLanguagePairs, Language, ModelType,
+    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef, RephraseResponse,
     SentenceSplittingMode, StyleProfileRef, StyleRule, StyleRuleList, StyleRuleRef,
     TagHandlingMode, TagHandlingVersion, TextResult, TranslateResponse, TranslationMemory,
     TranslationMemoryList, TranslationMemoryRef, Usage, WriteResult, WritingStyle, WritingTone,
@@ -130,114 +131,276 @@ impl DeepLClient {
         Ok(wrapper.supported_languages)
     }
 
-    /// Create a multilingual (v3) glossary from one or more dictionaries.
+    /// Create a multilingual glossary from one or more dictionaries. Finish
+    /// with [`CreateMultilingualGlossary::send`].
     ///
-    /// Each [`GlossaryDictionary`] carries its entries inline; supply them as
-    /// TSV or CSV via [`EntriesFormat`](crate::EntriesFormat).
-    pub async fn create_glossary(
+    /// `send` returns [`Error::Argument`] without sending a request if `name`
+    /// is empty, there are no dictionaries, a dictionary has no entries or an
+    /// empty language code, or a term is invalid (see [`GlossaryEntries`]).
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// use deepl::MultilingualGlossaryDictionaryEntries;
+    ///
+    /// let glossary = client
+    ///     .create_multilingual_glossary(
+    ///         "My glossary",
+    ///         [MultilingualGlossaryDictionaryEntries::new("en", "de", [("Hello", "Hallo")])],
+    ///     )
+    ///     .send()
+    ///     .await?;
+    /// println!("{}", glossary.glossary_id);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn create_multilingual_glossary(
         &self,
         name: impl Into<String>,
-        dictionaries: Vec<GlossaryDictionary>,
-    ) -> Result<Glossary, Error> {
-        let body = CreateGlossaryRequest {
+        dictionaries: impl IntoIterator<Item = MultilingualGlossaryDictionaryEntries>,
+    ) -> CreateMultilingualGlossary<'_> {
+        CreateMultilingualGlossary {
+            client: self,
             name: name.into(),
-            dictionaries,
-        };
-        self.send_json(Method::POST, "/v3/glossaries", &body, RetryClass::Create)
-            .await
+            dictionaries: dictionaries.into_iter().collect(),
+            extra: Map::new(),
+        }
     }
 
-    /// List all glossaries and their metadata (without entries).
-    pub async fn list_glossaries(&self) -> Result<Vec<Glossary>, Error> {
-        let wrapper: GlossaryList = self.get_json("/v3/glossaries", &[]).await?;
+    /// Create a multilingual glossary with one dictionary whose entries are
+    /// given as CSV (`source,target` per line). Finish with
+    /// [`CreateMultilingualGlossaryFromCsv::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if `name`,
+    /// `source_lang` or `target_lang` is empty.
+    pub fn create_multilingual_glossary_from_csv(
+        &self,
+        name: impl Into<String>,
+        source_lang: impl Into<String>,
+        target_lang: impl Into<String>,
+        csv: impl Into<String>,
+    ) -> CreateMultilingualGlossaryFromCsv<'_> {
+        CreateMultilingualGlossaryFromCsv {
+            client: self,
+            name: name.into(),
+            dictionary: CsvDictionary::new(source_lang, target_lang, csv),
+            extra: Map::new(),
+        }
+    }
+
+    /// List all multilingual glossaries, without entries.
+    pub async fn list_multilingual_glossaries(
+        &self,
+    ) -> Result<Vec<MultilingualGlossaryInfo>, Error> {
+        let wrapper: MultilingualGlossaryList = self.get_json("/v3/glossaries", &[]).await?;
         Ok(wrapper.glossaries)
     }
 
-    /// Fetch a single glossary's metadata by ID.
-    pub async fn get_glossary(&self, glossary_id: impl AsRef<str>) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
+    /// Fetch a multilingual glossary's metadata, by ID or as a
+    /// [`MultilingualGlossaryInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the glossary ID
+    /// is empty.
+    pub async fn get_multilingual_glossary(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+    ) -> Result<MultilingualGlossaryInfo, Error> {
+        let path = glossary_path(&glossary.into(), "")?;
         self.get_json(&path, &[]).await
     }
 
-    /// Delete a glossary by ID.
-    pub async fn delete_glossary(&self, glossary_id: impl AsRef<str>) -> Result<(), Error> {
-        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
-        self.send_no_content(Method::DELETE, &path, &[]).await
+    /// Change a multilingual glossary's name and merge entries into its
+    /// dictionaries (a dictionary that does not exist yet is created). Set
+    /// what to change with [`UpdateMultilingualGlossary::name`] and
+    /// [`UpdateMultilingualGlossary::dictionaries`]; only those are sent. Finish
+    /// with [`UpdateMultilingualGlossary::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID is empty, a dictionary has an empty language code, or a term
+    /// is invalid (see [`GlossaryEntries`]).
+    pub fn update_multilingual_glossary(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+    ) -> UpdateMultilingualGlossary<'_> {
+        UpdateMultilingualGlossary {
+            client: self,
+            glossary: glossary.into(),
+            name: None,
+            dictionaries: None,
+            extra: Map::new(),
+        }
     }
 
-    /// Rename a glossary (a `PATCH` of just its `name`).
-    pub async fn rename_glossary(
+    /// Rename a multilingual glossary. Finish with
+    /// [`UpdateMultilingualGlossaryName::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID or `name` is empty.
+    pub fn update_multilingual_glossary_name(
         &self,
-        glossary_id: impl AsRef<str>,
+        glossary: impl Into<MultilingualGlossaryRef>,
         name: impl Into<String>,
-    ) -> Result<Glossary, Error> {
-        let path = format!("/v3/glossaries/{}", segment(glossary_id.as_ref()));
-        let body = NameBody { name: name.into() };
-        self.send_json(Method::PATCH, &path, &body, RetryClass::Full)
-            .await
+    ) -> UpdateMultilingualGlossaryName<'_> {
+        UpdateMultilingualGlossaryName {
+            client: self,
+            glossary: glossary.into(),
+            name: name.into(),
+            extra: Map::new(),
+        }
     }
 
-    /// Fetch the entries of one glossary dictionary, identified by its language
-    /// pair. The returned [`GlossaryDictionary`] carries the entries as a TSV
-    /// string.
-    pub async fn get_glossary_entries(
+    /// Merge entries into one dictionary of a multilingual glossary (the
+    /// dictionary is created if it does not exist). Finish with
+    /// [`UpdateMultilingualGlossaryDictionary::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID or a language code is empty, the dictionary has no entries,
+    /// or a term is invalid (see [`GlossaryEntries`]).
+    pub fn update_multilingual_glossary_dictionary(
         &self,
-        glossary_id: impl AsRef<str>,
+        glossary: impl Into<MultilingualGlossaryRef>,
+        dictionary: MultilingualGlossaryDictionaryEntries,
+    ) -> UpdateMultilingualGlossaryDictionary<'_> {
+        UpdateMultilingualGlossaryDictionary {
+            client: self,
+            glossary: glossary.into(),
+            dictionary,
+            extra: Map::new(),
+        }
+    }
+
+    /// Merge CSV entries (`source,target` per line) into one dictionary of a
+    /// multilingual glossary (the dictionary is created if it does not exist).
+    /// Finish with [`UpdateMultilingualGlossaryDictionaryFromCsv::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID, a language code or the CSV content is empty.
+    pub fn update_multilingual_glossary_dictionary_from_csv(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+        source_lang: impl Into<String>,
+        target_lang: impl Into<String>,
+        csv: impl Into<String>,
+    ) -> UpdateMultilingualGlossaryDictionaryFromCsv<'_> {
+        UpdateMultilingualGlossaryDictionaryFromCsv {
+            client: self,
+            glossary: glossary.into(),
+            dictionary: CsvDictionary::new(source_lang, target_lang, csv),
+            extra: Map::new(),
+        }
+    }
+
+    /// Replace the entries of one dictionary of a multilingual glossary (the
+    /// dictionary is created if it does not exist). Finish with
+    /// [`ReplaceMultilingualGlossaryDictionary::send`], which returns the
+    /// dictionary's [`MultilingualGlossaryDictionaryInfo`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID or a language code is empty, the dictionary has no entries,
+    /// or a term is invalid (see [`GlossaryEntries`]).
+    pub fn replace_multilingual_glossary_dictionary(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+        dictionary: MultilingualGlossaryDictionaryEntries,
+    ) -> ReplaceMultilingualGlossaryDictionary<'_> {
+        ReplaceMultilingualGlossaryDictionary {
+            client: self,
+            glossary: glossary.into(),
+            dictionary,
+            extra: Map::new(),
+        }
+    }
+
+    /// Replace the entries of one dictionary of a multilingual glossary with
+    /// CSV entries (`source,target` per line). Finish with
+    /// [`ReplaceMultilingualGlossaryDictionaryFromCsv::send`].
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if the
+    /// glossary ID, a language code or the CSV content is empty.
+    pub fn replace_multilingual_glossary_dictionary_from_csv(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+        source_lang: impl Into<String>,
+        target_lang: impl Into<String>,
+        csv: impl Into<String>,
+    ) -> ReplaceMultilingualGlossaryDictionaryFromCsv<'_> {
+        ReplaceMultilingualGlossaryDictionaryFromCsv {
+            client: self,
+            glossary: glossary.into(),
+            dictionary: CsvDictionary::new(source_lang, target_lang, csv),
+            extra: Map::new(),
+        }
+    }
+
+    /// Fetch the entries of one dictionary of a multilingual glossary,
+    /// addressed by its language pair.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the glossary ID
+    /// or a language code is empty, and [`Error::NotFound`] if the glossary has
+    /// no dictionary for the language pair.
+    pub async fn get_multilingual_glossary_dictionary_entries(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
-    ) -> Result<GlossaryDictionary, Error> {
-        let path = format!("/v3/glossaries/{}/entries", segment(glossary_id.as_ref()));
-        let wrapper: GlossaryEntriesResponse = self
+    ) -> Result<MultilingualGlossaryDictionaryEntries, Error> {
+        let (source_lang, target_lang) = (source_lang.as_ref(), target_lang.as_ref());
+        let path = glossary_path(&glossary.into(), "/entries")?;
+        check_language_pair(source_lang, target_lang)?;
+        let wrapper: DictionaryEntriesList = self
             .get_json(
                 &path,
-                &[
-                    ("source_lang", source_lang.as_ref()),
-                    ("target_lang", target_lang.as_ref()),
-                ],
+                &[("source_lang", source_lang), ("target_lang", target_lang)],
             )
             .await?;
-        wrapper.dictionaries.into_iter().next().ok_or(Error::Api {
-            status: Some(200),
-            message: "glossary entries response contained no dictionary".to_string(),
-            should_retry: false,
+        let Some(dictionary) = wrapper.dictionaries.into_iter().next() else {
+            return Err(Error::NotFound {
+                message: "the glossary has no dictionary for this language pair".to_string(),
+            });
+        };
+        Ok(MultilingualGlossaryDictionaryEntries {
+            source_lang: dictionary.source_lang,
+            target_lang: dictionary.target_lang,
+            entries: GlossaryEntries::from_tsv(&dictionary.entries).map_err(|e| Error::Api {
+                status: Some(200),
+                message: format!("glossary entries do not parse: {e}"),
+                should_retry: false,
+            })?,
         })
     }
 
-    /// Create or replace the dictionary for one language pair in a glossary,
-    /// returning its updated [`GlossaryDictionaryInfo`].
-    pub async fn replace_glossary_dictionary(
+    /// Delete one dictionary of a multilingual glossary, addressed by its
+    /// language pair.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the glossary ID
+    /// or a language code is empty.
+    pub async fn delete_multilingual_glossary_dictionary(
         &self,
-        glossary_id: impl AsRef<str>,
-        dictionary: GlossaryDictionary,
-    ) -> Result<GlossaryDictionaryInfo, Error> {
-        let path = format!(
-            "/v3/glossaries/{}/dictionaries",
-            segment(glossary_id.as_ref())
-        );
-        self.send_json(Method::PUT, &path, &dictionary, RetryClass::Full)
-            .await
-    }
-
-    /// Delete the dictionary for one language pair from a glossary.
-    pub async fn delete_glossary_dictionary(
-        &self,
-        glossary_id: impl AsRef<str>,
+        glossary: impl Into<MultilingualGlossaryRef>,
         source_lang: impl AsRef<str>,
         target_lang: impl AsRef<str>,
     ) -> Result<(), Error> {
-        let path = format!(
-            "/v3/glossaries/{}/dictionaries",
-            segment(glossary_id.as_ref())
-        );
+        let (source_lang, target_lang) = (source_lang.as_ref(), target_lang.as_ref());
+        let path = glossary_path(&glossary.into(), "/dictionaries")?;
+        check_language_pair(source_lang, target_lang)?;
         self.send_no_content(
             Method::DELETE,
             &path,
-            &[
-                ("source_lang", source_lang.as_ref()),
-                ("target_lang", target_lang.as_ref()),
-            ],
+            &[("source_lang", source_lang), ("target_lang", target_lang)],
         )
         .await
+    }
+
+    /// Delete a multilingual glossary, by ID or as a
+    /// [`MultilingualGlossaryInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the glossary ID
+    /// is empty.
+    pub async fn delete_multilingual_glossary(
+        &self,
+        glossary: impl Into<MultilingualGlossaryRef>,
+    ) -> Result<(), Error> {
+        let path = glossary_path(&glossary.into(), "")?;
+        self.send_no_content(Method::DELETE, &path, &[]).await
     }
 
     /// Begin a rephrase ("write") request to improve `texts` in place. Chain
@@ -871,7 +1034,7 @@ impl<'a, R> TranslateText<'a, R> {
         self
     }
 
-    /// Use a glossary, by ID or as a [`Glossary`]. Requires
+    /// Use a glossary, by ID or as a [`MultilingualGlossaryInfo`]. Requires
     /// [`source_lang`](Self::source_lang). Cannot be combined with
     /// [`glossary_ids`](Self::glossary_ids).
     pub fn glossary(mut self, glossary: impl Into<MultilingualGlossaryRef>) -> Self {
@@ -879,7 +1042,7 @@ impl<'a, R> TranslateText<'a, R> {
         self
     }
 
-    /// Use up to five glossaries, by ID or as [`Glossary`] values. Requires
+    /// Use up to five glossaries, by ID or as [`MultilingualGlossaryInfo`] values. Requires
     /// [`source_lang`](Self::source_lang). Cannot be combined with
     /// [`glossary`](Self::glossary).
     pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
@@ -1255,13 +1418,385 @@ impl TranslateRequest {
 }
 
 /// Body of `POST /v3/glossaries`.
-#[derive(Serialize)]
-struct CreateGlossaryRequest {
-    name: String,
-    dictionaries: Vec<GlossaryDictionary>,
+/// Body of the name-only updates: the glossary and style-rule rename `PATCH`es.
+/// The path of a glossary, or of `suffix` below it; an empty ID is an argument
+/// error.
+fn glossary_path(glossary: &MultilingualGlossaryRef, suffix: &str) -> Result<String, Error> {
+    if glossary.0.is_empty() {
+        return Err(Error::Argument("glossary must not be empty".to_string()));
+    }
+    Ok(format!("/v3/glossaries/{}{suffix}", segment(&glossary.0)))
 }
 
-/// Body of the name-only updates: the glossary and style-rule rename `PATCH`es.
+fn check_language_pair(source_lang: &str, target_lang: &str) -> Result<(), Error> {
+    if source_lang.is_empty() {
+        return Err(Error::Argument("source_lang must not be empty".to_string()));
+    }
+    if target_lang.is_empty() {
+        return Err(Error::Argument("target_lang must not be empty".to_string()));
+    }
+    Ok(())
+}
+
+/// One dictionary as sent in a glossary request body.
+#[derive(Serialize)]
+struct DictionaryBody<'a> {
+    source_lang: &'a str,
+    target_lang: &'a str,
+    entries: String,
+    entries_format: &'static str,
+}
+
+impl<'a> DictionaryBody<'a> {
+    /// Check a dictionary and encode its entries as TSV. `require_entries`:
+    /// whether a dictionary without entries is an argument error.
+    fn tsv(
+        dictionary: &'a MultilingualGlossaryDictionaryEntries,
+        require_entries: bool,
+    ) -> Result<Self, Error> {
+        check_language_pair(&dictionary.source_lang, &dictionary.target_lang)?;
+        if require_entries && dictionary.entries.is_empty() {
+            return Err(Error::Argument(
+                "glossary dictionary entries must not be empty".to_string(),
+            ));
+        }
+        Ok(DictionaryBody {
+            source_lang: &dictionary.source_lang,
+            target_lang: &dictionary.target_lang,
+            entries: dictionary.entries.to_tsv()?,
+            entries_format: "tsv",
+        })
+    }
+}
+
+/// A dictionary given as CSV content.
+struct CsvDictionary {
+    source_lang: String,
+    target_lang: String,
+    csv: String,
+}
+
+impl CsvDictionary {
+    fn new(
+        source_lang: impl Into<String>,
+        target_lang: impl Into<String>,
+        csv: impl Into<String>,
+    ) -> Self {
+        CsvDictionary {
+            source_lang: source_lang.into(),
+            target_lang: target_lang.into(),
+            csv: csv.into(),
+        }
+    }
+
+    /// Check the dictionary; `require_csv`: whether empty CSV content is an
+    /// argument error.
+    fn body(&self, require_csv: bool) -> Result<DictionaryBody<'_>, Error> {
+        check_language_pair(&self.source_lang, &self.target_lang)?;
+        if require_csv && self.csv.is_empty() {
+            return Err(Error::Argument("csv must not be empty".to_string()));
+        }
+        Ok(DictionaryBody {
+            source_lang: &self.source_lang,
+            target_lang: &self.target_lang,
+            entries: self.csv.clone(),
+            entries_format: "csv",
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct CreateGlossaryBody<'a> {
+    name: &'a str,
+    dictionaries: Vec<DictionaryBody<'a>>,
+}
+
+impl<'a> CreateGlossaryBody<'a> {
+    fn new(name: &'a str, dictionaries: Vec<DictionaryBody<'a>>) -> Result<Self, Error> {
+        if name.is_empty() {
+            return Err(Error::Argument("name must not be empty".to_string()));
+        }
+        Ok(CreateGlossaryBody { name, dictionaries })
+    }
+}
+
+#[derive(Serialize)]
+struct UpdateGlossaryBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dictionaries: Option<Vec<DictionaryBody<'a>>>,
+}
+
+impl DeepLClient {
+    async fn create_glossary_with(
+        &self,
+        body: CreateGlossaryBody<'_>,
+        extra: &Map<String, Value>,
+    ) -> Result<MultilingualGlossaryInfo, Error> {
+        self.send_with_extra(
+            Method::POST,
+            "/v3/glossaries",
+            &body,
+            extra,
+            RetryClass::Create,
+        )
+        .await
+    }
+
+    async fn patch_glossary(
+        &self,
+        path: &str,
+        body: UpdateGlossaryBody<'_>,
+        extra: &Map<String, Value>,
+    ) -> Result<MultilingualGlossaryInfo, Error> {
+        self.send_with_extra(Method::PATCH, path, &body, extra, RetryClass::Full)
+            .await
+    }
+
+    async fn put_glossary_dictionary(
+        &self,
+        path: &str,
+        body: DictionaryBody<'_>,
+        extra: &Map<String, Value>,
+    ) -> Result<MultilingualGlossaryDictionaryInfo, Error> {
+        self.send_with_extra(Method::PUT, path, &body, extra, RetryClass::Full)
+            .await
+    }
+}
+
+/// The `extra_body_parameters` setter of a builder with an `extra` field.
+macro_rules! extra_body_parameters_setter {
+    () => {
+        /// Extra body fields, added last; a field the SDK also sets is
+        /// replaced. Values are sent as given, `null` included.
+        pub fn extra_body_parameters<K: Into<String>>(
+            mut self,
+            params: impl IntoIterator<Item = (K, Value)>,
+        ) -> Self {
+            extend_extra(&mut self.extra, params);
+            self
+        }
+    };
+}
+
+/// A pending request from [`DeepLClient::create_multilingual_glossary`].
+#[must_use = "a glossary is only created when you call .send().await"]
+pub struct CreateMultilingualGlossary<'a> {
+    client: &'a DeepLClient,
+    name: String,
+    dictionaries: Vec<MultilingualGlossaryDictionaryEntries>,
+    extra: Map<String, Value>,
+}
+
+impl CreateMultilingualGlossary<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the glossary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        if self.dictionaries.is_empty() {
+            return Err(Error::Argument(
+                "dictionaries must not be empty".to_string(),
+            ));
+        }
+        let dictionaries = self
+            .dictionaries
+            .iter()
+            .map(|d| DictionaryBody::tsv(d, true))
+            .collect::<Result<_, _>>()?;
+        let body = CreateGlossaryBody::new(&self.name, dictionaries)?;
+        self.client.create_glossary_with(body, &self.extra).await
+    }
+}
+
+/// A pending request from [`DeepLClient::create_multilingual_glossary_from_csv`].
+#[must_use = "a glossary is only created when you call .send().await"]
+pub struct CreateMultilingualGlossaryFromCsv<'a> {
+    client: &'a DeepLClient,
+    name: String,
+    dictionary: CsvDictionary,
+    extra: Map<String, Value>,
+}
+
+impl CreateMultilingualGlossaryFromCsv<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the glossary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        let body = CreateGlossaryBody::new(&self.name, vec![self.dictionary.body(false)?])?;
+        self.client.create_glossary_with(body, &self.extra).await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_multilingual_glossary`].
+#[must_use = "a glossary is only updated when you call .send().await"]
+pub struct UpdateMultilingualGlossary<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    name: Option<String>,
+    dictionaries: Option<Vec<MultilingualGlossaryDictionaryEntries>>,
+    extra: Map<String, Value>,
+}
+
+impl UpdateMultilingualGlossary<'_> {
+    /// The new glossary name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Dictionaries whose entries are merged into the glossary's; a dictionary
+    /// the glossary does not have yet is created.
+    pub fn dictionaries(
+        mut self,
+        dictionaries: impl IntoIterator<Item = MultilingualGlossaryDictionaryEntries>,
+    ) -> Self {
+        self.dictionaries = Some(dictionaries.into_iter().collect());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then update the glossary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "")?;
+        let dictionaries = match &self.dictionaries {
+            Some(dictionaries) => Some(
+                dictionaries
+                    .iter()
+                    .map(|d| DictionaryBody::tsv(d, false))
+                    .collect::<Result<_, _>>()?,
+            ),
+            None => None,
+        };
+        let body = UpdateGlossaryBody {
+            name: self.name.as_deref(),
+            dictionaries,
+        };
+        self.client.patch_glossary(&path, body, &self.extra).await
+    }
+}
+
+/// A pending request from [`DeepLClient::update_multilingual_glossary_name`].
+#[must_use = "a glossary is only renamed when you call .send().await"]
+pub struct UpdateMultilingualGlossaryName<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    name: String,
+    extra: Map<String, Value>,
+}
+
+impl UpdateMultilingualGlossaryName<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then rename the glossary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "")?;
+        if self.name.is_empty() {
+            return Err(Error::Argument("name must not be empty".to_string()));
+        }
+        let body = UpdateGlossaryBody {
+            name: Some(&self.name),
+            dictionaries: None,
+        };
+        self.client.patch_glossary(&path, body, &self.extra).await
+    }
+}
+
+/// A pending request from
+/// [`DeepLClient::update_multilingual_glossary_dictionary`].
+#[must_use = "a glossary is only updated when you call .send().await"]
+pub struct UpdateMultilingualGlossaryDictionary<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    dictionary: MultilingualGlossaryDictionaryEntries,
+    extra: Map<String, Value>,
+}
+
+impl UpdateMultilingualGlossaryDictionary<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then merge the entries into the dictionary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "")?;
+        let body = UpdateGlossaryBody {
+            name: None,
+            dictionaries: Some(vec![DictionaryBody::tsv(&self.dictionary, true)?]),
+        };
+        self.client.patch_glossary(&path, body, &self.extra).await
+    }
+}
+
+/// A pending request from
+/// [`DeepLClient::update_multilingual_glossary_dictionary_from_csv`].
+#[must_use = "a glossary is only updated when you call .send().await"]
+pub struct UpdateMultilingualGlossaryDictionaryFromCsv<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    dictionary: CsvDictionary,
+    extra: Map<String, Value>,
+}
+
+impl UpdateMultilingualGlossaryDictionaryFromCsv<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then merge the entries into the dictionary.
+    pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "")?;
+        let body = UpdateGlossaryBody {
+            name: None,
+            dictionaries: Some(vec![self.dictionary.body(true)?]),
+        };
+        self.client.patch_glossary(&path, body, &self.extra).await
+    }
+}
+
+/// A pending request from
+/// [`DeepLClient::replace_multilingual_glossary_dictionary`].
+#[must_use = "a dictionary is only replaced when you call .send().await"]
+pub struct ReplaceMultilingualGlossaryDictionary<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    dictionary: MultilingualGlossaryDictionaryEntries,
+    extra: Map<String, Value>,
+}
+
+impl ReplaceMultilingualGlossaryDictionary<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then replace the dictionary.
+    pub async fn send(self) -> Result<MultilingualGlossaryDictionaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "/dictionaries")?;
+        let body = DictionaryBody::tsv(&self.dictionary, true)?;
+        self.client
+            .put_glossary_dictionary(&path, body, &self.extra)
+            .await
+    }
+}
+
+/// A pending request from
+/// [`DeepLClient::replace_multilingual_glossary_dictionary_from_csv`].
+#[must_use = "a dictionary is only replaced when you call .send().await"]
+pub struct ReplaceMultilingualGlossaryDictionaryFromCsv<'a> {
+    client: &'a DeepLClient,
+    glossary: MultilingualGlossaryRef,
+    dictionary: CsvDictionary,
+    extra: Map<String, Value>,
+}
+
+impl ReplaceMultilingualGlossaryDictionaryFromCsv<'_> {
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then replace the dictionary.
+    pub async fn send(self) -> Result<MultilingualGlossaryDictionaryInfo, Error> {
+        let path = glossary_path(&self.glossary, "/dictionaries")?;
+        let body = self.dictionary.body(true)?;
+        self.client
+            .put_glossary_dictionary(&path, body, &self.extra)
+            .await
+    }
+}
+
 #[derive(Serialize)]
 struct NameBody {
     name: String,
@@ -1407,7 +1942,7 @@ macro_rules! document_option_setters {
             self
         }
 
-        /// Use a glossary, by ID or as a [`Glossary`]. Requires
+        /// Use a glossary, by ID or as a [`MultilingualGlossaryInfo`]. Requires
         /// [`source_lang`](Self::source_lang). Cannot be combined with
         /// [`glossary_ids`](Self::glossary_ids).
         pub fn glossary(mut self, glossary: impl Into<MultilingualGlossaryRef>) -> Self {
@@ -1415,7 +1950,7 @@ macro_rules! document_option_setters {
             self
         }
 
-        /// Use up to five glossaries, by ID or as [`Glossary`] values. Requires
+        /// Use up to five glossaries, by ID or as [`MultilingualGlossaryInfo`] values. Requires
         /// [`source_lang`](Self::source_lang). Cannot be combined with
         /// [`glossary`](Self::glossary).
         pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(

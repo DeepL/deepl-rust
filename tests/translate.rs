@@ -434,7 +434,7 @@ async fn translate_billed_characters_turned_off_reads_as_zero() {
 
 #[tokio::test]
 async fn translate_resource_options_accept_the_resource_objects() {
-    let glossary: deepl::Glossary = serde_json::from_value(serde_json::json!({
+    let glossary: deepl::MultilingualGlossaryInfo = serde_json::from_value(serde_json::json!({
         "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
         "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
     }))
@@ -472,7 +472,7 @@ async fn translate_resource_options_accept_the_resource_objects() {
 
 #[tokio::test]
 async fn translate_glossary_ids_accept_glossary_objects() {
-    let glossary: deepl::Glossary = serde_json::from_value(serde_json::json!({
+    let glossary: deepl::MultilingualGlossaryInfo = serde_json::from_value(serde_json::json!({
         "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
         "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
     }))
