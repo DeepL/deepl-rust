@@ -401,6 +401,8 @@ enum Behaviour {
     ResetAfterRequest,
     /// Answer with a body shorter than its Content-Length, then close.
     CutOffBody,
+    /// Answer HTTP 400 with a body shorter than its Content-Length, then close.
+    CutOffErrorBody,
     /// Answer every request with a plain-HTTP 200 (a TLS client sees garbage).
     PlainHttp,
     /// Answer CONNECT with 407, as a proxy that wants credentials.
@@ -426,6 +428,9 @@ async fn raw_server(behaviour: Behaviour) -> (String, Arc<AtomicUsize>) {
                     Behaviour::ResetAfterRequest => b"",
                     Behaviour::CutOffBody => {
                         b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"char"
+                    }
+                    Behaviour::CutOffErrorBody => {
+                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 100\r\n\r\nabc"
                     }
                     Behaviour::PlainHttp => {
                         b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
@@ -518,6 +523,47 @@ async fn a_reset_after_sending_is_retried_except_for_creates() {
 #[tokio::test]
 async fn a_cut_off_body_is_retried_except_for_creates_and_stays_retryable() {
     let (addr, count) = raw_server(Behaviour::CutOffBody).await;
+    let rec = RecordingSleeper::default();
+    let client = builder(&format!("http://{addr}"), &rec)
+        .max_retries(1)
+        .build()
+        .unwrap();
+
+    let err = client.get_usage().await.unwrap_err();
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert!(
+        matches!(
+            err,
+            Error::Connection {
+                should_retry: true,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+
+    count.store(0, Ordering::SeqCst);
+    let err = client
+        .create_style_rule("n", "en")
+        .send()
+        .await
+        .unwrap_err();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(
+            err,
+            Error::Connection {
+                should_retry: true,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_cut_off_error_body_is_a_connection_failure() {
+    let (addr, count) = raw_server(Behaviour::CutOffErrorBody).await;
     let rec = RecordingSleeper::default();
     let client = builder(&format!("http://{addr}"), &rec)
         .max_retries(1)

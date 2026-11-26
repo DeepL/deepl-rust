@@ -237,8 +237,10 @@ where
                 },
                 Ok(resp) => {
                     let status = resp.status().as_u16();
-                    let body = resp.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
-                    Outcome::Status(status, body)
+                    match resp.bytes().await {
+                        Ok(body) => Outcome::Status(status, body.to_vec()),
+                        Err(e) => Outcome::Network(e),
+                    }
                 }
                 Err(e) => Outcome::Network(e),
             }
