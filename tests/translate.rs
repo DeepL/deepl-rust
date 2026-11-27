@@ -122,7 +122,7 @@ async fn translate_basic_round_trip() {
         .translate_text("Hello, world!", "DE")
         .send()
         .await
-        .expect("request matches fixture body and response decodes");
+        .expect("request matches the expected body and response decodes");
     assert_eq!(out.text, "Hallo, Welt!");
     assert_eq!(out.detected_source_lang, "EN");
 }

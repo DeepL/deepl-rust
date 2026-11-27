@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An `Error::Api` raised on a successful response (a body that does not
+  parse, no translation in a `translate_text` response, fewer results than
+  texts sent to rephrase or correct, glossary entries that do not parse) has
+  no status: `status` and `Error::status()` are `None` instead of
+  `Some(200)`.
 - **Breaking:** style rule methods follow the names of the other DeepL SDKs:
   `list_style_rules` is now `get_all_style_rules`, `rename_style_rule` is
   `update_style_rule_name`, `replace_configured_rules` is
@@ -35,7 +40,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update_style_rule_configured_rules` sends the rules map as the request
   body, as the API expects, instead of wrapping it in a `configured_rules`
   field.
-
 - **Breaking:** `rephrase_text` takes one text and its `send()` returns one
   `WriteResult`; the new `rephrase_texts` takes a list and returns
   `Vec<WriteResult>`. `RephraseText` has a type parameter for the result.
@@ -46,7 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `RephraseText::send` returns `Error::Argument` without sending
   a request for an empty text or `target_lang`, and `Error::Api` when the
   response has fewer results than texts sent.
-
 - **Breaking:** `Usage` follows the API's usage response: new
   `api_key_character`, `speech_to_text_minutes`, `speech_to_speech_minutes`,
   `products` (`UsageProduct`), `start_time` and `end_time`.
@@ -92,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** the text translation options `glossary_id`, `style_id` and
   `translation_memory_id` are now `glossary`, `style_rule` and
   `translation_memory`. They and `glossary_ids` take an ID or the resource
-  (`&Glossary`, `&StyleRule`, `&TranslationMemory`).
+  (`&MultilingualGlossaryInfo`, `&StyleRuleInfo`, `&TranslationMemoryInfo`).
 - **Breaking:** `TranslateText::send` returns `Error::Argument` without
   sending a request for an empty text, `target_lang` or `source_lang`, for
   `glossary` together with `glossary_ids` or more than five `glossary_ids`,
@@ -152,7 +155,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reads `GET /v3/languages?resource=glossary`. Language codes are in upper
   case.
 - Query values are percent-encoded with a space as `%20`.
-
+- The real-API tests read `DEEPL_AUTH_KEY` instead of `DEEPL_API_KEY`.
 - **Breaking:** `TranslationMemory` is now `TranslationMemoryInfo`, with
   `creation_time` and `updated_time`; `segment_count` is a `u32`.
 - **Breaking:** `list_translation_memories` returns a request builder with
@@ -173,10 +176,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Retry-After` headers are no longer honoured.
 - The shared contract fixtures (`fixtures/`); their cases are in the offline
   tests.
-- The real-API tests read `DEEPL_AUTH_KEY` instead of `DEEPL_API_KEY`.
 
 ### Added
 
+- `examples/document.rs`, translating a document.
 - `DeepLAdminClient` for the Admin API, built with `DeepLAdminClient::new` or
   `DeepLAdminClient::builder` (the client options of `DeepLClient`; the
   default server is always `https://api.deepl.com`). Developer keys:
@@ -189,7 +192,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take a `chrono::NaiveDate`, a `chrono::DateTime` (sent as its UTC date) or a
   `YYYY-MM-DD` string (`AdminDate`). `create_developer_key` is retried only
   when the request was not sent.
-
 - Translation memory files: `upload_translation_memory_file` (to the
   pre-signed upload URL, as a `TranslationMemoryImport` or the URL, via the
   new `TranslationMemoryImportRef`), `download_translation_memory_export`,
@@ -200,7 +202,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `User-Agent`; an error answer from them is `Error::Api` with its status.
   Failures of the file helpers are the new `Error::TranslationMemoryJob`,
   which keeps the job ID and the last job status.
-
 - Translation memories: `get_translation_memory`,
   `delete_translation_memory`, `list_translation_memory_segments` (cursor
   pages, text filter), `create_translation_memory_import`,
@@ -211,7 +212,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TranslationMemoryJobResult` models, the open `TranslationMemoryJobStatus`
   enum and `TranslationMemoryJobRef`. The import and export requests are
   retried only when they were not sent.
-
 - Spoken terms: `create_spoken_terms`, `list_spoken_terms`,
   `get_spoken_terms`, `update_spoken_terms`, `delete_spoken_terms`,
   `get_spoken_terms_entries`, `replace_spoken_terms_list` and
@@ -219,14 +219,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SpokenTermsEntries` models and `SpokenTermsRef`. Terms are trimmed and
   checked before sending; `create_spoken_terms` is retried only when the
   request was not sent.
-
 - Style profiles: `list_style_profiles`, `create_style_profile`,
   `get_style_profile`, `update_style_profile` and `delete_style_profile`, with
   the `StyleProfile` model. `create_style_profile` is retried only when the
   request was not sent.
 - `StyleProfileRef` accepts a `StyleProfile`, so `style_profile(..)` on
   `translate_text` and `translate_document` takes the object as well as its ID.
-
 - `get_all_style_rules` takes `page(..)` and `page_size(..)` as well as
   `detailed(..)`.
 - `extra_body_parameters` on `update_style_rule_name`,
@@ -270,72 +268,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_languages_for_resource` with the `include` option, returning
   `LanguageSupport` with `LanguageFeature`s; `LanguageResourceName` and
   `LanguageInclude` are open enums.
-- Async-first `DeepL` client with builder, Free/Pro endpoint auto-detection
-  from the `:fx` key suffix, and `translate_text`.
-- Read endpoints: `get_source_languages` / `get_target_languages` (typed
-  `Language` with a `supports_formality` flag), `get_usage` (grouped `Usage`
-  subtypes with a derived `limit_reached`), and `get_glossary_language_pairs`.
-- Full `translate_text` options via chainable setters: `context`, `model_type`
-  (`ModelType`), `split_sentences` (`SentenceSplittingMode`), `preserve_formatting`,
-  `outline_detection`, `glossary_id`, `style_id`, `tag_handling` (`TagHandlingMode`)
-  with `splitting_tags`/`non_splitting_tags`/`ignore_tags`, and
-  `show_billed_characters`. `TextResult` now also exposes `billed_characters`,
-  `model_type_used`, and `tag_handling_version`.
-- Contract test fixtures (`fixtures/index.json`) derived from the official
-  OpenAPI spec, shared with the Haskell SDK; contract tests pin the exact
-  request serialization and response decoding for every option and read
-  endpoint.
-- Remaining documented translate options: `glossary_ids` (up to five),
-  `tag_handling_version` (typed `TagHandlingVersion`, also now the type of
-  `TextResult::tag_handling_version`), `translation_memory_id` /
-  `translation_memory_threshold`, and `custom_instructions`.
-- Document translation: `upload_document` (multipart, never auto-retried),
-  `document_status`, `download_document` (streamed via `Response::chunk` to a
-  file, bounded memory), and the `translate_document_from_path` convenience.
-  New `Error::Document` carries the `DocumentHandle` for recovery without
-  re-upload; new `Error::Io` for local file failures.
-- Multilingual (v3) glossary management: `create_glossary`, `list_glossaries`,
-  `get_glossary`, `delete_glossary`, `rename_glossary`, `get_glossary_entries`,
-  `replace_glossary_dictionary`, and `delete_glossary_dictionary`. New typed
-  `Glossary`, `GlossaryDictionary`, `GlossaryDictionaryInfo`, and
-  `EntriesFormat` (`Tsv`/`Csv`) DTOs.
-- Text improvement: `rephrase_text` returns a `RephraseText` builder
-  (`target_lang`, `writing_style`, `tone`; the latter two mutually exclusive),
-  resolving to typed `WriteResult`s. New `WritingStyle` and `WritingTone` enums.
-- Style rule lists (v3): `create_style_rule` (a `CreateStyleRule` request
-  builder — chain `.configured_rules(..)` / `.custom_instructions(..)` then
-  `.send()`, so new optional params stay SemVer-compatible), `list_style_rules`
-  (with `detailed`), `get_style_rule`, `rename_style_rule`, `delete_style_rule`,
-  `replace_configured_rules`, and custom-instruction CRUD
-  (`add_custom_instruction`, `get_custom_instruction`,
-  `replace_custom_instruction`, `delete_custom_instruction`). New `StyleRule`,
-  `CustomInstruction`, and `NewCustomInstruction` types; `configured_rules` is
-  kept as an opaque `serde_json::Value`.
-- `list_translation_memories` with a typed `TranslationMemory`.
-- Client configuration on `DeepLBuilder`: `timeout`, `proxy`, `user_agent`,
-  `send_platform_info`, and `danger_accept_invalid_certs`. The default
-  `User-Agent` is `deepl-rust/<version> (<os>; <arch>)`, sent on every request;
-  `send_platform_info(false)` drops the platform suffix. New `Error::Config`
-  for invalid configuration (e.g. a malformed proxy URL).
-- `Error` taxonomy (`Auth`/`TooManyRequests`/`Quota`/`Api`/`Network`) mapping
-  DeepL status codes 403/429/456.
-- Injectable `Sleeper` (default `TokioSleeper`) and automatic retry on
-  429/5xx/network with full-jitter exponential backoff, honoring `Retry-After`
-  (delay-seconds or HTTP-date); 403/456 are terminal.
-- Test suite: unit coverage for key detection, `wiremock` integration tests
-  (round-trip + auth failure), retry tests (Retry-After honored, give-up after
-  max attempts, terminal 403, full-jitter bounds), and an env-gated live test.
-
-### Changed
-
-- `translate_text` now returns a `TranslateText` request builder: call
-  `.send().await`, chaining optional `.formality(..)` / `.source_lang(..)`.
-  Adding future options is a SemVer-compatible change.
-- `DeepLBuilder::build` now returns `Result<DeepL, Error>` (configuration such
-  as a proxy URL can fail). `DeepL::new` is unchanged and infallible.
-- Document polling now times out on a 5-minute total wait budget (measured from
-  the injected sleeps) with a 5 s–30 s inter-poll interval, replacing the prior
-  fixed 60-poll cap.
+- `DeepLClient`, built with `DeepLClient::new` or `DeepLClient::builder`,
+  with Free/Pro endpoint detection from the `:fx` key suffix and the options
+  `server_url`, `headers`, `max_retries`, `timeout`, `proxy`,
+  `send_platform_info`, `app_info`, `danger_accept_invalid_certs` and
+  `sleeper` (`Sleeper`, default `TokioSleeper`).
+- `translate_text` with `source_lang`, `formality`, `model_type`,
+  `split_sentences`, `context`, `preserve_formatting`, `custom_instructions`,
+  `tag_handling`, `tag_handling_version`, `outline_detection`,
+  `splitting_tags`, `non_splitting_tags`, `ignore_tags`, `glossary`,
+  `glossary_ids`, `style_rule`, `translation_memory` and
+  `translation_memory_threshold`, returning `TextResult` with
+  `billed_characters`, `model_type_used` and `tag_handling_version`.
+- `get_source_languages`, `get_target_languages` (`Language`) and
+  `get_usage` (`Usage`, `UsageDetail`).
+- Document translation with `DocumentHandle` and `DocumentStatus`.
+- Multilingual glossaries: `create_multilingual_glossary`,
+  `list_multilingual_glossaries`, `get_multilingual_glossary`,
+  `update_multilingual_glossary_name`,
+  `get_multilingual_glossary_dictionary_entries`,
+  `replace_multilingual_glossary_dictionary`,
+  `delete_multilingual_glossary_dictionary` and
+  `delete_multilingual_glossary`.
+- `rephrase_text` with `target_lang`, `writing_style` (`WritingStyle`) and
+  `tone` (`WritingTone`), returning `WriteResult`.
+- Style rules: `create_style_rule` with `configured_rules` and
+  `custom_instructions`, `get_all_style_rules` with `detailed`,
+  `get_style_rule`, `update_style_rule_name`, `delete_style_rule`,
+  `update_style_rule_configured_rules`, and the custom instruction methods
+  `create_style_rule_custom_instruction`, `get_style_rule_custom_instruction`,
+  `update_style_rule_custom_instruction` and
+  `delete_style_rule_custom_instruction`.
+- `list_translation_memories`, returning `TranslationMemoryInfo`.
+- Automatic retries on HTTP 429, 5xx and transient network failures, with
+  exponential backoff.
 
 ### Security
 
@@ -343,4 +309,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error output, even if an enclosing type derives `Debug`.
 - `DocumentHandle`'s `Debug` redacts `document_key` (a bearer credential that
   authorizes download); the field is retained for recovery but never printed,
-  including via `Error::Document`'s derived `Debug`. `document_id` stays visible.
+  including via `Error::DocumentTranslation`'s derived `Debug`. `document_id`
+  stays visible.
