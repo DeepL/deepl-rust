@@ -644,6 +644,8 @@ The list methods, `create_translation_memory_import`, the upload, the wait
 and the file helpers return builders: finish them with `.send().await`. The
 import and export requests are retried only when they were not sent, so a
 retry never creates a second job.
+`TranslationMemoryExport::reused_existing` is true when the API reused a
+recent export of the same translation memory instead of starting a new one.
 
 The waits check the job status every 5 s and return the job once it
 completes. A failed or expired job is `Error::Api` with the job's error
@@ -669,8 +671,6 @@ input file does not exist. Every other failure of the two file helpers is an
 fetched, so the job can be resumed with
 `wait_until_translation_memory_job_done`. `status()` and `should_retry()`
 report the cause's.
-`TranslationMemoryExport::reused_existing` is true when the API reused a
-recent export of the same translation memory instead of starting a new one.
 
 A `TranslationMemoryJob` flattens the API's nested objects: `display_name`,
 `source_content_type` and `source_content_length` for imports,
