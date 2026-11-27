@@ -270,7 +270,7 @@ a request for an empty text or an empty `target_lang`, and `Error::Api` if the
 response holds fewer results than texts sent.
 
 ```rust
-use deepl::{WritingStyle, WritingTone};
+use deepl::WritingStyle;
 
 let improved = client
     .rephrase_text("How are you?")
