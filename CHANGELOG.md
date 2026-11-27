@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - First release of the DeepL Rust client library: crate `deepl-rust`, imported
-  as `deepl`. Minimum supported Rust version 1.86.
+  as `deepl`. Minimum supported Rust version 1.86. The README lists every
+  method and option.
 - `DeepLClient` (`new`, `builder`) and `DeepLAdminClient` (`new`, `builder`),
   with options for `server_url`, `headers`, `max_retries`, `timeout`, `proxy`,
   `send_platform_info` and `app_info`.
@@ -29,6 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `export_translation_memory_to_filepath`).
 - Admin API on `DeepLAdminClient`: developer keys (`create_developer_key`,
   `list_developer_keys`) and usage analytics (`get_usage_analytics`).
-- Automatic retries on HTTP 429, 5xx and transient network failures with
-  exponential backoff, a timeout per attempt, and one `Error` enum for all
-  failures.
+- Automatic retries with exponential backoff on HTTP 429, 5xx and transient
+  network failures (calls that create a resource retry only when the request
+  was not sent), a timeout per attempt, and one `Error` enum for all failures.
