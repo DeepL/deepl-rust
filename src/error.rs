@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::types::DocumentHandle;
+use crate::types::{DocumentHandle, TranslationMemoryJob};
 
 /// Max characters of an API error message kept in an [`Error`]: bounds how much
 /// response text (user content, document details) ends up in error values.
@@ -95,6 +95,24 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+
+    /// Any failure of
+    /// [`import_translation_memory_from_filepath`](crate::DeepLClient::import_translation_memory_from_filepath)
+    /// or
+    /// [`export_translation_memory_to_filepath`](crate::DeepLClient::export_translation_memory_to_filepath),
+    /// wrapping the cause. Carries the job ID once the job was created and the
+    /// last job status fetched, so the caller can resume with
+    /// [`wait_until_translation_memory_job_done`](crate::DeepLClient::wait_until_translation_memory_job_done).
+    #[error("translation memory job failed: {source}")]
+    TranslationMemoryJob {
+        /// The ID of the import or export job, if it was created.
+        job_id: Option<String>,
+        /// The last job status fetched; `None` before the first status check.
+        job: Option<Box<TranslationMemoryJob>>,
+        /// The cause.
+        #[source]
+        source: Box<Error>,
+    },
 }
 
 fn api_display(status: &Option<u16>, message: &str) -> String {
@@ -115,7 +133,8 @@ impl Error {
             Error::QuotaExceeded { .. } => Some(456),
             Error::Api { status, .. } => *status,
             Error::DocumentNotReady { .. } => Some(503),
-            Error::DocumentTranslation { source, .. } => source.status(),
+            Error::DocumentTranslation { source, .. }
+            | Error::TranslationMemoryJob { source, .. } => source.status(),
             _ => None,
         }
     }
@@ -131,8 +150,31 @@ impl Error {
             Error::Api { should_retry, .. } | Error::Connection { should_retry, .. } => {
                 *should_retry
             }
-            Error::DocumentTranslation { source, .. } => source.should_retry(),
+            Error::DocumentTranslation { source, .. }
+            | Error::TranslationMemoryJob { source, .. } => source.should_retry(),
             _ => false,
+        }
+    }
+
+    /// An error answer of a pre-signed storage URL: always [`Error::Api`] with
+    /// the status, never a DeepL API variant such as [`Error::NotFound`].
+    pub(crate) fn into_storage_error(self, action: &str) -> Self {
+        let (status, message) = match self {
+            Error::Authorization { status, message } => (status, message),
+            Error::NotFound { message } => (404, message),
+            Error::TooManyRequests { message } => (429, message),
+            Error::QuotaExceeded { message } => (456, message),
+            Error::Api {
+                status: Some(status),
+                message,
+                ..
+            } => (status, message),
+            other => return other,
+        };
+        Error::Api {
+            status: Some(status),
+            message: format!("{action}: {message}"),
+            should_retry: status == 429 || status >= 500,
         }
     }
 

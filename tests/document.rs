@@ -608,6 +608,25 @@ async fn wait_with_zero_timeout_checks_the_status_once() {
 }
 
 #[tokio::test]
+async fn wait_with_the_largest_timeout_returns_a_done_document() {
+    let server = MockServer::start().await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "done", "billed_characters": 42 })],
+    )
+    .await;
+
+    let status = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_wait_until_done(&handle())
+        .timeout(Duration::MAX)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(status.done());
+}
+
+#[tokio::test]
 async fn wait_cuts_the_last_sleep_to_the_timeout() {
     let server = MockServer::start().await;
     mount_statuses(

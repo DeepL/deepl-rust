@@ -1360,6 +1360,14 @@ resource_ref! {
 }
 
 resource_ref! {
+    /// The upload URL of a translation memory import, as the URL or as a
+    /// [`TranslationMemoryImport`]. Methods that take one accept
+    /// `impl Into<TranslationMemoryImportRef>`.
+    pub struct TranslationMemoryImportRef;
+    TranslationMemoryImport => upload_url
+}
+
+resource_ref! {
     /// A spoken terms collection, by ID or as a [`SpokenTerms`]. Methods that
     /// take one accept `impl Into<SpokenTermsRef>`.
     pub struct SpokenTermsRef;
