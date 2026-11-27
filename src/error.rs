@@ -178,10 +178,11 @@ impl Error {
         }
     }
 
-    /// A response that does not match the documented shape.
-    pub(crate) fn parse(status: u16, e: serde_json::Error) -> Self {
+    /// A successful response that does not match the documented shape. It
+    /// carries no status: the response itself did not fail.
+    pub(crate) fn parse(e: serde_json::Error) -> Self {
         Error::Api {
-            status: Some(status),
+            status: None,
             message: format!("unexpected response: {e}"),
             should_retry: false,
         }

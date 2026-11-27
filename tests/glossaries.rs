@@ -371,6 +371,23 @@ async fn get_dictionary_entries_without_a_dictionary_is_not_found() {
 }
 
 #[tokio::test]
+async fn get_dictionary_entries_that_do_not_parse_are_an_api_error_without_a_status() {
+    let (_s, client) = expect(
+        "GET",
+        &format!("/v3/glossaries/{GID}/entries"),
+        None,
+        200,
+        Some(json!({"dictionaries": [tsv_dictionary("no tab here")]})),
+    )
+    .await;
+    let err = client
+        .get_multilingual_glossary_dictionary_entries(GID, "en", "de")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Api { status: None, .. }), "{err:?}");
+}
+
+#[tokio::test]
 async fn delete_dictionary_sends_the_language_pair() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))

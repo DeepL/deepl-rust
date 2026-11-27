@@ -286,7 +286,7 @@ async fn a_response_that_does_not_parse_is_an_api_error() {
     assert!(matches!(
         err,
         Error::Api {
-            status: Some(200),
+            status: None,
             should_retry: false,
             ..
         }
