@@ -992,6 +992,21 @@ async fn wait_names_the_status_of_a_job_that_expired_without_a_message() {
 }
 
 #[tokio::test]
+async fn wait_with_the_largest_timeout_returns_a_completed_job() {
+    let server = MockServer::start().await;
+    mount_job(&server, vec![completed_import()]).await;
+
+    let job = client_with(&server, &RecordingSleeper::default())
+        .wait_until_translation_memory_job_done(JOB_ID)
+        .timeout(Duration::MAX)
+        .send()
+        .await
+        .unwrap();
+
+    assert!(job.done());
+}
+
+#[tokio::test]
 async fn wait_timeout_cuts_the_last_sleep_and_fails() {
     let server = MockServer::start().await;
     mount_job(&server, vec![job_status("export", "processing")]).await;

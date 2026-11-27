@@ -1281,7 +1281,8 @@ impl DeepLClient {
         timeout: Option<Duration>,
         last: &mut Option<TranslationMemoryJob>,
     ) -> Result<TranslationMemoryJob, Error> {
-        let deadline = timeout.map(|t| Instant::now() + t);
+        // A timeout too large to add to the clock is no limit.
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut current = self.get_translation_memory_job(job).await?;
         loop {
             *last = Some(current.clone());
@@ -1491,7 +1492,8 @@ impl DeepLClient {
         handle: &DocumentHandle,
         timeout: Option<Duration>,
     ) -> Result<DocumentStatus, Error> {
-        let deadline = timeout.map(|t| Instant::now() + t);
+        // A timeout too large to add to the clock is no limit.
+        let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
         let mut status = self.translate_document_get_status(handle).await?;
         loop {
             if status.done() {
