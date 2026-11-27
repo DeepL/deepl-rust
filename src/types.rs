@@ -11,7 +11,7 @@ macro_rules! open_enum {
     (
         $(#[$meta:meta])*
         pub enum $name:ident {
-            $( $(#[$vmeta:meta])* $variant:ident => $wire:literal, )+
+            $( $(#[$vmeta:meta])* $variant:ident => $wire:literal $(| $alias:literal)*, )+
         }
     ) => {
         $(#[$meta])*
@@ -38,7 +38,7 @@ macro_rules! open_enum {
         impl From<&str> for $name {
             fn from(value: &str) -> Self {
                 match value {
-                    $( $wire => Self::$variant, )+
+                    $( $wire $(| $alias)* => Self::$variant, )+
                     other => Self::Other(other.to_string()),
                 }
             }
@@ -47,7 +47,7 @@ macro_rules! open_enum {
         impl From<String> for $name {
             fn from(value: String) -> Self {
                 match value.as_str() {
-                    $( $wire => Self::$variant, )+
+                    $( $wire $(| $alias)* => Self::$variant, )+
                     _ => Self::Other(value),
                 }
             }
@@ -1372,4 +1372,392 @@ resource_ref! {
     /// take one accept `impl Into<SpokenTermsRef>`.
     pub struct SpokenTermsRef;
     SpokenTerms => spoken_terms_id
+}
+
+resource_ref! {
+    /// A developer key, by key ID or as a [`DeveloperKey`]. Admin methods that
+    /// take one accept `impl Into<DeveloperKeyRef>`.
+    pub struct DeveloperKeyRef;
+    DeveloperKey => key_id
+}
+
+/// Reads an Admin API time. The API sends some times without a zone
+/// (`2025-09-29T00:00:00`); those are UTC.
+fn admin_time<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Some(value) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    if let Ok(time) = DateTime::parse_from_rfc3339(&value) {
+        return Ok(Some(time.with_timezone(&Utc)));
+    }
+    chrono::NaiveDateTime::parse_from_str(&value, "%Y-%m-%dT%H:%M:%S%.f")
+        .map(|time| Some(time.and_utc()))
+        .map_err(|_| serde::de::Error::custom(format!("invalid time: {value:?}")))
+}
+
+/// The usage limits of a [`DeveloperKey`]. `None` means unlimited; `0` blocks
+/// that usage.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct DeveloperKeyUsageLimits {
+    /// Characters per monthly usage period (text and document translation and
+    /// text improvement together).
+    #[serde(default)]
+    pub characters: Option<u64>,
+    /// Speech-to-text milliseconds per monthly usage period.
+    #[serde(default)]
+    pub speech_to_text_milliseconds: Option<u64>,
+    /// Speech-to-speech milliseconds per monthly usage period.
+    #[serde(default)]
+    pub speech_to_speech_milliseconds: Option<u64>,
+}
+
+/// The usage limits to change with
+/// [`DeepLAdminClient::set_developer_key_usage_limits`](crate::DeepLAdminClient::set_developer_key_usage_limits).
+///
+/// Each field has three states: `None` is not sent (the limit is unchanged),
+/// `Some(None)` is sent as `null` (unlimited), `Some(Some(n))` sets the limit
+/// to `n` (`0` blocks that usage).
+///
+/// ```
+/// let limits = deepl::DeveloperKeyUsageLimitsUpdate::new()
+///     .characters(Some(5000))
+///     .speech_to_text_milliseconds(None); // unlimited
+/// assert_eq!(limits.characters, Some(Some(5000)));
+/// assert_eq!(limits.speech_to_text_milliseconds, Some(None));
+/// assert_eq!(limits.speech_to_speech_milliseconds, None); // unchanged
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DeveloperKeyUsageLimitsUpdate {
+    /// Characters per monthly usage period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub characters: Option<Option<u64>>,
+    /// Speech-to-text milliseconds per monthly usage period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_to_text_milliseconds: Option<Option<u64>>,
+    /// Speech-to-speech milliseconds per monthly usage period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech_to_speech_milliseconds: Option<Option<u64>>,
+}
+
+impl DeveloperKeyUsageLimitsUpdate {
+    /// An update that changes nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the character limit; `None` is unlimited.
+    #[must_use]
+    pub fn characters(mut self, limit: Option<u64>) -> Self {
+        self.characters = Some(limit);
+        self
+    }
+
+    /// Set the speech-to-text limit in milliseconds; `None` is unlimited.
+    #[must_use]
+    pub fn speech_to_text_milliseconds(mut self, limit: Option<u64>) -> Self {
+        self.speech_to_text_milliseconds = Some(limit);
+        self
+    }
+
+    /// Set the speech-to-speech limit in milliseconds; `None` is unlimited.
+    #[must_use]
+    pub fn speech_to_speech_milliseconds(mut self, limit: Option<u64>) -> Self {
+        self.speech_to_speech_milliseconds = Some(limit);
+        self
+    }
+}
+
+/// A developer key of the organization, from the Admin API.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct DeveloperKey {
+    /// The key ID, which the admin methods take to address the key.
+    pub key_id: String,
+    /// The label, if the key has one.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// When the key was created.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub creation_time: Option<DateTime<Utc>>,
+    /// When the key was deactivated; `None` while it is active.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub deactivated_time: Option<DateTime<Utc>>,
+    /// Whether the key is deactivated. Deactivation is permanent.
+    pub is_deactivated: bool,
+    /// The key's usage limits, if the API returned them.
+    #[serde(default)]
+    pub usage_limits: Option<DeveloperKeyUsageLimits>,
+}
+
+open_enum! {
+    /// How [`DeepLAdminClient::get_usage_analytics`](crate::DeepLAdminClient::get_usage_analytics)
+    /// groups the usage (the `group_by` parameter), echoed in
+    /// [`AdminUsageReport::group_by`].
+    pub enum AdminUsageGroupBy {
+        /// Per developer key, in [`AdminUsageReport::key_usages`].
+        Key => "key",
+        /// Per developer key and day, in [`AdminUsageReport::key_and_day_usages`].
+        /// The API echoes it as `keyAndDay`, which reads as this variant too.
+        KeyAndDay => "key_and_day" | "keyAndDay",
+    }
+}
+
+open_enum! {
+    /// How custom tag and language pair usage is aggregated (the
+    /// `aggregate_by` parameter), echoed in the report.
+    pub enum CustomTagUsageAggregateBy {
+        /// Over the whole date range (the API default).
+        Period => "period",
+        /// Per UTC day.
+        Day => "day",
+    }
+}
+
+open_enum! {
+    /// How language pair usage is grouped (the `group_by` parameter), echoed
+    /// in [`LanguagePairUsageReport::group_by`].
+    pub enum LanguagePairUsageGroupBy {
+        /// Per developer key.
+        Key => "key",
+    }
+}
+
+/// Usage per category in an [`AdminUsageReport`] or a
+/// [`LanguagePairUsageReport`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct AdminUsageBreakdown {
+    /// All characters (text and document translation and text improvement).
+    pub total_characters: u64,
+    /// Characters of text translation.
+    pub text_translation_characters: u64,
+    /// Characters of document translation.
+    pub document_translation_characters: u64,
+    /// Characters of text improvement.
+    pub text_improvement_characters: u64,
+    /// Speech-to-text minutes.
+    pub speech_to_text_minutes: f64,
+    /// Speech-to-speech minutes, if the API returned them.
+    #[serde(default)]
+    pub speech_to_speech_minutes: Option<f64>,
+}
+
+/// The usage of one developer key, and of one day with
+/// [`AdminUsageGroupBy::KeyAndDay`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct KeyUsage {
+    /// The masked API key.
+    pub api_key: String,
+    /// The key's label, if it has one.
+    #[serde(default)]
+    pub api_key_label: Option<String>,
+    /// The usage.
+    pub usage: AdminUsageBreakdown,
+    /// UTC midnight of the day; only with [`AdminUsageGroupBy::KeyAndDay`].
+    #[serde(default, deserialize_with = "admin_time")]
+    pub usage_date: Option<DateTime<Utc>>,
+}
+
+/// The organization's usage in a date range, from
+/// [`DeepLAdminClient::get_usage_analytics`](crate::DeepLAdminClient::get_usage_analytics).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct AdminUsageReport {
+    /// The usage of the whole range, if the API returned it.
+    #[serde(default)]
+    pub total_usage: Option<AdminUsageBreakdown>,
+    /// UTC midnight of the first day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub start_date: Option<DateTime<Utc>>,
+    /// UTC midnight of the last day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub end_date: Option<DateTime<Utc>>,
+    /// The grouping, if the request had one.
+    #[serde(default)]
+    pub group_by: Option<AdminUsageGroupBy>,
+    /// The usage per key; empty unless grouped by [`AdminUsageGroupBy::Key`].
+    #[serde(default)]
+    pub key_usages: Vec<KeyUsage>,
+    /// The usage per key and day; empty unless grouped by
+    /// [`AdminUsageGroupBy::KeyAndDay`].
+    #[serde(default)]
+    pub key_and_day_usages: Vec<KeyUsage>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AdminUsageReportWire {
+    pub usage_report: AdminUsageReport,
+}
+
+/// Usage per category of one custom tag.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct CustomTagUsageBreakdown {
+    /// All characters (text translation and text improvement).
+    pub total_characters: u64,
+    /// Characters of text translation.
+    pub text_translation_characters: u64,
+    /// Characters of text improvement.
+    pub text_improvement_characters: u64,
+    /// Speech-to-text minutes.
+    pub speech_to_text_minutes: f64,
+    /// Speech-to-speech minutes, if the API returned them.
+    #[serde(default)]
+    pub speech_to_speech_minutes: Option<f64>,
+}
+
+/// The usage of one custom tag, and of one day with
+/// [`CustomTagUsageAggregateBy::Day`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct CustomTagUsage {
+    /// The custom tag.
+    pub custom_tag: String,
+    /// The usage.
+    pub breakdown: CustomTagUsageBreakdown,
+    /// UTC midnight of the day; only with [`CustomTagUsageAggregateBy::Day`].
+    #[serde(default, deserialize_with = "admin_time")]
+    pub usage_date: Option<DateTime<Utc>>,
+}
+
+/// One page of usage per custom tag, from
+/// [`DeepLAdminClient::get_custom_tag_usage_analytics`](crate::DeepLAdminClient::get_custom_tag_usage_analytics).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct CustomTagUsageReport {
+    /// The aggregation, if the API returned it.
+    #[serde(default)]
+    pub aggregate_by: Option<CustomTagUsageAggregateBy>,
+    /// UTC midnight of the first day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub start_date: Option<DateTime<Utc>>,
+    /// UTC midnight of the last day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub end_date: Option<DateTime<Utc>>,
+    /// The page to request next; `None` on the last page.
+    #[serde(default)]
+    pub next_page: Option<u32>,
+    /// The usage entries of this page.
+    pub usage: Vec<CustomTagUsage>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CustomTagUsageReportWire {
+    pub custom_tag_usage_report: CustomTagUsageReport,
+}
+
+/// The usage of one language pair, and of one key or day depending on the
+/// request.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct LanguagePairUsage {
+    /// The source language, as the API sends it.
+    pub source_language: String,
+    /// The target language, as the API sends it.
+    pub target_language: String,
+    /// The masked API key; only with [`LanguagePairUsageGroupBy::Key`]. `-`
+    /// for keys no longer on the account.
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// The key's label; only with [`LanguagePairUsageGroupBy::Key`].
+    /// `unknown` for keys no longer on the account.
+    #[serde(default)]
+    pub api_key_label: Option<String>,
+    /// UTC midnight of the day; only with [`CustomTagUsageAggregateBy::Day`].
+    #[serde(default, deserialize_with = "admin_time")]
+    pub usage_date: Option<DateTime<Utc>>,
+    /// The usage.
+    pub usage: AdminUsageBreakdown,
+}
+
+/// One page of usage per language pair, from
+/// [`DeepLAdminClient::get_language_pair_usage_analytics`](crate::DeepLAdminClient::get_language_pair_usage_analytics).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct LanguagePairUsageReport {
+    /// The grouping; empty when the request had none.
+    #[serde(default)]
+    pub group_by: Vec<LanguagePairUsageGroupBy>,
+    /// The aggregation, if the API returned it.
+    #[serde(default)]
+    pub aggregate_by: Option<CustomTagUsageAggregateBy>,
+    /// UTC midnight of the first day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub start_date: Option<DateTime<Utc>>,
+    /// UTC midnight of the last day.
+    #[serde(default, deserialize_with = "admin_time")]
+    pub end_date: Option<DateTime<Utc>>,
+    /// The page to request next; `None` on the last page.
+    #[serde(default)]
+    pub next_page: Option<u32>,
+    /// The usage entries of this page; empty for accounts without language
+    /// pair data.
+    #[serde(default)]
+    pub language_pair_usages: Vec<LanguagePairUsage>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LanguagePairUsageReportWire {
+    pub language_pair_usage_report: LanguagePairUsageReport,
+}
+
+/// A date for the Admin API's usage reports, sent as `YYYY-MM-DD`.
+///
+/// Built from a [`chrono::NaiveDate`] (sent as is), a [`chrono::DateTime`] (sent
+/// as its UTC date), a [`chrono::NaiveDateTime`] (read as UTC) or a
+/// `YYYY-MM-DD` string. So local midnight in UTC+2 (`2026-10-20T00:00+02:00`)
+/// is sent as `2026-10-19`. A string that is not a valid `YYYY-MM-DD` date
+/// makes the request fail with [`Error::Argument`] before it is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminDate(Result<chrono::NaiveDate, String>);
+
+impl AdminDate {
+    /// The date as sent, or [`Error::Argument`] for an invalid string.
+    pub(crate) fn to_wire(&self, name: &str) -> Result<String, Error> {
+        match &self.0 {
+            Ok(date) => Ok(date.format("%Y-%m-%d").to_string()),
+            Err(text) => Err(Error::Argument(format!(
+                "{name} must be a date or a YYYY-MM-DD string, got {text:?}"
+            ))),
+        }
+    }
+}
+
+impl From<chrono::NaiveDate> for AdminDate {
+    fn from(date: chrono::NaiveDate) -> Self {
+        Self(Ok(date))
+    }
+}
+
+impl From<chrono::NaiveDateTime> for AdminDate {
+    fn from(time: chrono::NaiveDateTime) -> Self {
+        Self(Ok(time.date()))
+    }
+}
+
+impl<Tz: chrono::TimeZone> From<DateTime<Tz>> for AdminDate {
+    fn from(time: DateTime<Tz>) -> Self {
+        Self(Ok(time.with_timezone(&Utc).date_naive()))
+    }
+}
+
+impl From<&str> for AdminDate {
+    fn from(text: &str) -> Self {
+        let date = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .ok()
+            .filter(|d| d.format("%Y-%m-%d").to_string() == text);
+        Self(date.ok_or_else(|| text.to_string()))
+    }
+}
+
+impl From<String> for AdminDate {
+    fn from(text: String) -> Self {
+        Self::from(text.as_str())
+    }
 }

@@ -177,6 +177,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DeepLAdminClient` for the Admin API, built with `DeepLAdminClient::new` or
+  `DeepLAdminClient::builder` (the client options of `DeepLClient`; the
+  default server is always `https://api.deepl.com`). Developer keys:
+  `create_developer_key`, `list_developer_keys`, `deactivate_developer_key`,
+  `rename_developer_key` and `set_developer_key_usage_limits`, with the
+  `DeveloperKey` model, `DeveloperKeyRef` and `DeveloperKeyUsageLimitsUpdate`.
+  Usage analytics: `get_usage_analytics`, `get_custom_tag_usage_analytics` and
+  `get_language_pair_usage_analytics`, with the `AdminUsageReport`,
+  `CustomTagUsageReport` and `LanguagePairUsageReport` models. Report dates
+  take a `chrono::NaiveDate`, a `chrono::DateTime` (sent as its UTC date) or a
+  `YYYY-MM-DD` string (`AdminDate`). `create_developer_key` is retried only
+  when the request was not sent.
+
 - Translation memory files: `upload_translation_memory_file` (to the
   pre-signed upload URL, as a `TranslationMemoryImport` or the URL, via the
   new `TranslationMemoryImportRef`), `download_translation_memory_export`,
