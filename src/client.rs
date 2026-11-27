@@ -465,7 +465,7 @@ impl DeepLClient {
             source_lang: dictionary.source_lang,
             target_lang: dictionary.target_lang,
             entries: GlossaryEntries::from_tsv(&dictionary.entries).map_err(|e| Error::Api {
-                status: Some(200),
+                status: None,
                 message: format!("glossary entries do not parse: {e}"),
                 should_retry: false,
             })?,
@@ -1627,7 +1627,7 @@ fn segment(id: &str) -> String {
 }
 
 fn parse<T: DeserializeOwned>(body: Body) -> Result<T, Error> {
-    serde_json::from_slice(&body.bytes).map_err(|e| Error::parse(body.status, e))
+    serde_json::from_slice(&body.bytes).map_err(Error::parse)
 }
 
 /// The `extra_body_parameters` setter of a builder with an `extra` field.
@@ -1954,7 +1954,7 @@ impl TranslateText<'_, TextResult> {
             .into_iter()
             .next()
             .ok_or_else(|| Error::Api {
-                status: Some(200),
+                status: None,
                 message: "the response contains no translation".to_string(),
                 should_retry: false,
             })
@@ -2133,7 +2133,7 @@ impl DeepLClient {
             .await?;
         if body.improvements.len() < req.text.len() {
             return Err(Error::Api {
-                status: Some(200),
+                status: None,
                 message: format!(
                     "expected {} improvements in the response, received {}",
                     req.text.len(),

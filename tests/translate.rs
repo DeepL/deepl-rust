@@ -122,7 +122,7 @@ async fn translate_basic_round_trip() {
         .translate_text("Hello, world!", "DE")
         .send()
         .await
-        .expect("request matches fixture body and response decodes");
+        .expect("request matches the expected body and response decodes");
     assert_eq!(out.text, "Hallo, Welt!");
     assert_eq!(out.detected_source_lang, "EN");
 }
@@ -591,4 +591,22 @@ async fn translate_text_rejects_a_threshold_above_100() {
         .send()
         .await;
     assert_argument(result);
+}
+
+#[tokio::test]
+async fn translate_text_without_a_result_is_an_api_error_without_a_status() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": []}),
+    )
+    .await;
+    let err = client
+        .translate_text("Hello", "DE")
+        .send()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, deepl::Error::Api { status: None, .. }),
+        "{err:?}"
+    );
 }

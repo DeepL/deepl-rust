@@ -1,13 +1,10 @@
 //! Idiomatic, async-first Rust client for the DeepL API.
 //!
-//! Currently supports client construction with Free/Pro endpoint
-//! auto-detection, text translation with the full option set (formality, model,
-//! tag handling, glossary, style, …), the read endpoints (languages, language
-//! resources, usage, glossary languages), document translation, multilingual glossary
-//! management, text improvement (write/rephrase), style rule lists, style
-//! profiles, spoken terms, and translation memories (including TMX file import
-//! and export). [`DeepLAdminClient`] covers the Admin API: developer keys and
-//! usage analytics.
+//! [`DeepLClient`] covers text translation, document translation, multilingual
+//! glossaries, text improvement (rephrase and correct), languages and usage,
+//! style rules, style profiles, spoken terms and translation memories
+//! (including TMX file import and export). [`DeepLAdminClient`] covers the
+//! Admin API: developer keys and usage analytics.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
@@ -17,6 +14,12 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! Methods with options return a request builder: chain the options, then run
+//! it with `.send().await`. Methods that address a resource take its ID or the
+//! resource itself. Every call returns [`Error`] on failure; requests are
+//! retried on HTTP 429, 5xx and transient network failures, and calls that
+//! create a resource only when the request was not sent.
 #![warn(missing_docs)]
 
 mod auth;

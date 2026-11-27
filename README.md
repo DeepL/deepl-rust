@@ -103,7 +103,8 @@ let result = client
 `target_lang` or `source_lang` is empty, if `glossary` and `glossary_ids` are
 both set or `glossary_ids` has more than five entries, or if
 `translation_memory_threshold` is set without `translation_memory` or is above
-100.
+100. It returns `Error::Api` if the response holds no translation for the
+text.
 
 Point the client at another server with the builder:
 
@@ -141,6 +142,8 @@ uploading (and paying for) it again.
 The steps are also available one by one:
 
 ```rust
+use std::time::Duration;
+
 let handle = client
     .translate_document_upload("report.docx", "DE")
     .send()
@@ -263,7 +266,8 @@ API rejects a request that sets both); `correct_text` fixes its grammar,
 spelling and punctuation. Without `target_lang` the text keeps its language.
 `rephrase_texts` and `correct_texts` take a list and return one `WriteResult`
 per text, in input order. `send()` returns `Error::Argument` without sending
-a request for an empty text or an empty `target_lang`.
+a request for an empty text or an empty `target_lang`, and `Error::Api` if the
+response holds fewer results than texts sent.
 
 ```rust
 use deepl::{WritingStyle, WritingTone};
@@ -577,6 +581,8 @@ client
 The other calls:
 
 ```rust
+use std::time::Duration;
+
 let tm = client.get_translation_memory("a74d88fb-ed2a-4943-a664-a4512398b994").await?;
 println!("{}: {} segments", tm.name, tm.segment_count);
 
@@ -783,8 +789,10 @@ Match on these enums with a wildcard arm (`_ => ...`): they are
 
 All fallible operations return `Result<T, deepl::Error>`. Every error from an
 API response keeps the API's error message. `Error::status()` returns the HTTP
-status if there was a response, and `Error::should_retry()` whether repeating
-the call could succeed.
+status of the failed response, and `Error::should_retry()` whether repeating
+the call could succeed. An error raised on a successful response (a body
+that does not parse, or fewer results than texts sent) has no status:
+`status()` is `None`.
 
 | Variant | Meaning |
 |---|---|
@@ -792,7 +800,7 @@ the call could succeed.
 | `Error::NotFound { message }` | 404 |
 | `Error::TooManyRequests { message }` | 429, after all retries |
 | `Error::QuotaExceeded { message }` | 456: character or document quota exceeded |
-| `Error::Api { status, message, should_retry }` | 400, any other status, or a response that does not parse |
+| `Error::Api { status, message, should_retry }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
 | `Error::Connection { message, should_retry }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument(_)` | an invalid argument, raised before any request |
 | `Error::Io(_)` | local file read/write failure (document and translation memory file APIs) |
@@ -844,12 +852,17 @@ let client = deepl::DeepLClient::builder("your-key:fx")
   (testing only).
 - `sleeper(..)`: replaces the wait between retries and polls (for tests).
 
-Request builders whose method sends a body (`translate_text`,
+Request builders whose method sends a JSON or form body also take
+`extra_body_parameters(..)`: fields added to the body last, replacing a field
+the client sets, sent as given (`null` included). These are `translate_text`,
 `translate_texts`, `translate_document`, `translate_document_upload`,
 `rephrase_text`, `rephrase_texts`, `correct_text`, `correct_texts`, the
-glossary and style rule create and update methods, and the developer key
-methods of `DeepLAdminClient` except `list_developer_keys`) also take `extra_body_parameters(..)`: fields added to the
-body last, replacing a field the client sets, sent as given (`null` included).
+create, update and replace methods of glossaries, style rules (custom
+instructions included), style profiles and spoken terms,
+`create_translation_memory_import`, `import_translation_memory_from_filepath`,
+and the `DeepLAdminClient` methods `create_developer_key`,
+`deactivate_developer_key`, `rename_developer_key` and
+`set_developer_key_usage_limits`.
 
 ### Retries
 
@@ -861,9 +874,11 @@ next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 
 Calls that create a resource (`create_multilingual_glossary`,
 `create_multilingual_glossary_from_csv`, `create_style_rule`,
-`create_style_rule_custom_instruction`, `translate_document_upload`,
-`create_developer_key`) are retried only when the request
-was not sent: on HTTP 429 and on failures before the request was written
+`create_style_rule_custom_instruction`, `create_style_profile`,
+`create_spoken_terms`, `translate_document_upload`,
+`create_translation_memory_import`, `create_translation_memory_export`, the
+file helpers' import and export requests, and `create_developer_key`) are
+retried only when the request was not sent: on HTTP 429 and on failures before the request was written
 (including a proxy that closes the connection before answering). For these
 calls `should_retry()` is false for a 5xx answer or a failure after sending,
 except for a response body cut off mid-read.
@@ -887,6 +902,10 @@ DEEPL_ADMIN_KEY=your-admin-key cargo test --test live admin   # Admin API real-A
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 ```
+
+The `examples/` directory has runnable programs for text translation,
+document translation, glossaries and text improvement, e.g.
+`DEEPL_AUTH_KEY=your-key cargo run --example translate`.
 
 This project follows TDD, [Conventional Commits][conv], and [Keep a
 Changelog][kac]. See [CONTRIBUTING.md](CONTRIBUTING.md).

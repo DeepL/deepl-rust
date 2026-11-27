@@ -2,14 +2,17 @@
 //!
 //! Every test skips (passes) when `DEEPL_AUTH_KEY` is not set, so `cargo test`
 //! stays hermetic in CI without a key. When the key is present they exercise the
-//! full HTTP path — including Free/Pro auto-detection — and validate the shared
-//! fixtures against the API's actual behavior. Each test that creates a remote
-//! resource (e.g. a glossary) cleans it up before returning.
+//! full HTTP path, including Free/Pro auto-detection, against the API. Each
+//! test that creates a remote resource (e.g. a glossary) cleans it up before
+//! returning.
 //!
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
 //!
 //! The Admin API tests use `DEEPL_ADMIN_KEY` and skip when it is not set.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use deepl::{
     AdminUsageGroupBy, CustomTagUsageAggregateBy, DeepLAdminClient, DeepLClient,
@@ -711,7 +714,8 @@ async fn live_admin_developer_key_flow() {
         .expect("live developer key create should succeed");
     eprintln!("live developer key created: {}", created.key_id);
 
-    let (a, k) = (admin.clone(), created.clone());
+    let deactivated_by_flow = Arc::new(AtomicBool::new(false));
+    let (a, k, flag) = (admin.clone(), created.clone(), deactivated_by_flow.clone());
     let outcome = tokio::spawn(async move {
         assert!(!k.is_deactivated);
 
@@ -750,14 +754,17 @@ async fn live_admin_developer_key_flow() {
         assert_eq!(usage_limits.speech_to_text_milliseconds, None);
 
         let deactivated = a.deactivate_developer_key(&k).send().await.unwrap();
+        flag.store(true, Ordering::SeqCst);
         assert!(deactivated.is_deactivated);
         assert!(deactivated.deactivated_time.is_some());
     })
     .await;
 
-    // Deactivate on every exit; deactivating twice is harmless.
-    if let Err(e) = admin.deactivate_developer_key(&created).send().await {
-        eprintln!("live developer key cleanup failed: {e}");
+    // Deactivate on every exit the flow did not deactivate the key itself.
+    if !deactivated_by_flow.load(Ordering::SeqCst) {
+        if let Err(e) = admin.deactivate_developer_key(&created).send().await {
+            eprintln!("live developer key cleanup failed: {e}");
+        }
     }
     outcome.expect("live developer key flow assertions should hold");
 }

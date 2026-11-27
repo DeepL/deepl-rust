@@ -178,6 +178,40 @@ async fn create_retries_429_but_not_5xx() {
 }
 
 #[tokio::test]
+async fn developer_key_updates_retry_5xx() {
+    // Unlike create, these PUTs are safe to repeat after the server got them.
+    for action in ["deactivate", "label", "limits"] {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path(format!("/v2/admin/developer-keys/{action}")))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let client = DeepLAdminClient::builder("k")
+            .server_url(server.uri())
+            .sleeper(Arc::new(NoWait))
+            .max_retries(2)
+            .build()
+            .unwrap();
+        let err = match action {
+            "deactivate" => client.deactivate_developer_key(KID).send().await,
+            "label" => client.rename_developer_key(KID, "Staging").send().await,
+            _ => {
+                let limits = DeveloperKeyUsageLimitsUpdate::new().characters(Some(1));
+                client
+                    .set_developer_key_usage_limits(KID, limits)
+                    .send()
+                    .await
+            }
+        }
+        .unwrap_err();
+        let requests = server.received_requests().await.unwrap().len();
+        assert_eq!(requests, 3, "{action}");
+        assert!(err.should_retry(), "{action}");
+    }
+}
+
+#[tokio::test]
 async fn list_parses_keys_with_absent_optional_fields_as_none() {
     let (server, client) = expect(
         "GET",
@@ -441,6 +475,30 @@ async fn dates_are_sent_as_their_utc_day() {
     assert_eq!(
         query(&server).await.as_deref(),
         Some("start_date=2026-10-19&end_date=2026-10-31")
+    );
+}
+
+#[tokio::test]
+async fn naive_date_times_are_sent_as_their_day() {
+    let (server, client) = expect(
+        "GET",
+        "/v2/admin/analytics",
+        None,
+        json!({"usage_report": {}}),
+    )
+    .await;
+    let start = NaiveDate::from_ymd_opt(2026, 10, 20)
+        .unwrap()
+        .and_hms_opt(23, 59, 59)
+        .unwrap();
+    let end = NaiveDate::from_ymd_opt(2026, 10, 31)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    client.get_usage_analytics(start, end).send().await.unwrap();
+    assert_eq!(
+        query(&server).await.as_deref(),
+        Some("start_date=2026-10-20&end_date=2026-10-31")
     );
 }
 

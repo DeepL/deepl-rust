@@ -180,7 +180,7 @@ async fn correct_sends_extra_body_parameters() {
 fn assert_too_few(result: Result<impl std::fmt::Debug, deepl::Error>) {
     match result {
         Err(deepl::Error::Api {
-            status: Some(200),
+            status: None,
             message,
             ..
         }) => {
