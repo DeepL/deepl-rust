@@ -8,10 +8,13 @@
 //!
 //! When `DEEPL_SERVER_URL` is set and non-empty, the client targets that server
 //! instead of the production endpoint picked from the key.
+//!
+//! The Admin API tests use `DEEPL_ADMIN_KEY` and skip when it is not set.
 
 use deepl::{
-    DeepLClient, DocumentStatusCode, LanguageInclude, LanguageResourceName,
-    MultilingualGlossaryDictionaryEntries, SpokenTermsEntries,
+    AdminUsageGroupBy, CustomTagUsageAggregateBy, DeepLAdminClient, DeepLClient,
+    DeveloperKeyUsageLimitsUpdate, DocumentStatusCode, LanguageInclude, LanguagePairUsageGroupBy,
+    LanguageResourceName, MultilingualGlossaryDictionaryEntries, SpokenTermsEntries,
 };
 
 /// Returns a live client, or `None` (with a skip notice) when no key is set.
@@ -28,6 +31,26 @@ fn live_client() -> Option<DeepLClient> {
         },
         _ => {
             eprintln!("DEEPL_AUTH_KEY not set; skipping live test");
+            None
+        }
+    }
+}
+
+/// Returns a live admin client from `DEEPL_ADMIN_KEY`, or `None` (with a skip
+/// notice) when it is not set.
+fn live_admin_client() -> Option<DeepLAdminClient> {
+    match std::env::var("DEEPL_ADMIN_KEY") {
+        Ok(k) if !k.is_empty() => match std::env::var("DEEPL_SERVER_URL") {
+            Ok(url) if !url.is_empty() => Some(
+                DeepLAdminClient::builder(k)
+                    .server_url(url)
+                    .build()
+                    .expect("live admin client should build"),
+            ),
+            _ => Some(DeepLAdminClient::new(k).expect("live admin client should build")),
+        },
+        _ => {
+            eprintln!("DEEPL_ADMIN_KEY not set; skipping live admin test");
             None
         }
     }
@@ -631,4 +654,110 @@ async fn live_requests_go_through_the_proxy() {
         .expect("a request through the proxy should succeed");
     assert!(usage.character.is_some());
     assert_eq!(targets.lock().unwrap().first(), Some(&expected));
+}
+
+/// The three usage reports over the last week.
+#[tokio::test]
+async fn live_admin_usage_analytics() {
+    let Some(admin) = live_admin_client() else {
+        return;
+    };
+    let today = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now());
+    let week_ago = today - chrono::Duration::days(7);
+
+    let usage = admin
+        .get_usage_analytics(week_ago, today)
+        .group_by(AdminUsageGroupBy::KeyAndDay)
+        .send()
+        .await
+        .expect("live usage analytics should succeed");
+    assert_eq!(usage.group_by, Some(AdminUsageGroupBy::KeyAndDay));
+    assert!(usage.total_usage.is_some());
+    assert!(usage.start_date.is_some() && usage.end_date.is_some());
+
+    let tags = admin
+        .get_custom_tag_usage_analytics(week_ago, today)
+        .aggregate_by(CustomTagUsageAggregateBy::Day)
+        .send()
+        .await
+        .expect("live custom tag usage analytics should succeed");
+    assert_eq!(tags.aggregate_by, Some(CustomTagUsageAggregateBy::Day));
+    assert!(tags.start_date.is_some() && tags.end_date.is_some());
+
+    let pairs = admin
+        .get_language_pair_usage_analytics(week_ago, today)
+        .group_by(LanguagePairUsageGroupBy::Key)
+        .aggregate_by(CustomTagUsageAggregateBy::Day)
+        .send()
+        .await
+        .expect("live language pair usage analytics should succeed");
+    assert_eq!(pairs.aggregate_by, Some(CustomTagUsageAggregateBy::Day));
+    assert!(pairs.start_date.is_some() && pairs.end_date.is_some());
+}
+
+/// One developer key flow: create, list, rename, set limits, deactivate.
+/// Keys cannot be deleted; deactivating is the cleanup.
+#[tokio::test]
+async fn live_admin_developer_key_flow() {
+    let Some(admin) = live_admin_client() else {
+        return;
+    };
+
+    let created = admin
+        .create_developer_key()
+        .label(unique_name("developerKey"))
+        .send()
+        .await
+        .expect("live developer key create should succeed");
+    eprintln!("live developer key created: {}", created.key_id);
+
+    let (a, k) = (admin.clone(), created.clone());
+    let outcome = tokio::spawn(async move {
+        assert!(!k.is_deactivated);
+
+        // A new key can be briefly missing from the list.
+        let mut listed = false;
+        for attempt in 0..5 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            listed = a
+                .list_developer_keys()
+                .await
+                .unwrap()
+                .iter()
+                .any(|x| x.key_id == k.key_id);
+            if listed {
+                break;
+            }
+        }
+        assert!(listed);
+
+        let label = unique_name("developerKeyRenamed");
+        let renamed = a.rename_developer_key(&k, &label).send().await.unwrap();
+        assert_eq!(renamed.label.as_deref(), Some(label.as_str()));
+
+        let limits = DeveloperKeyUsageLimitsUpdate::new()
+            .characters(Some(5000))
+            .speech_to_text_milliseconds(None);
+        let limited = a
+            .set_developer_key_usage_limits(&k, limits)
+            .send()
+            .await
+            .unwrap();
+        let usage_limits = limited.usage_limits.expect("usage limits");
+        assert_eq!(usage_limits.characters, Some(5000));
+        assert_eq!(usage_limits.speech_to_text_milliseconds, None);
+
+        let deactivated = a.deactivate_developer_key(&k).send().await.unwrap();
+        assert!(deactivated.is_deactivated);
+        assert!(deactivated.deactivated_time.is_some());
+    })
+    .await;
+
+    // Deactivate on every exit; deactivating twice is harmless.
+    if let Err(e) = admin.deactivate_developer_key(&created).send().await {
+        eprintln!("live developer key cleanup failed: {e}");
+    }
+    outcome.expect("live developer key flow assertions should hold");
 }

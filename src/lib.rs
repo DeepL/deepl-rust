@@ -6,7 +6,8 @@
 //! resources, usage, glossary languages), document translation, multilingual glossary
 //! management, text improvement (write/rephrase), style rule lists, style
 //! profiles, spoken terms, and translation memories (including TMX file import
-//! and export).
+//! and export). [`DeepLAdminClient`] covers the Admin API: developer keys and
+//! usage analytics.
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), deepl::Error> {
@@ -26,26 +27,33 @@ mod types;
 
 pub use auth::is_free_account_auth_key;
 pub use client::{
-    CorrectText, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv, CreateSpokenTerms,
-    CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
-    CreateTranslationMemoryImport, CustomInstructionInput, DeepLClient, DeepLClientBuilder,
-    ExportTranslationMemoryToFilepath, GetAllStyleRules, GetLanguagesForResource,
+    CorrectText, CreateDeveloperKey, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv,
+    CreateSpokenTerms, CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
+    CreateTranslationMemoryImport, CustomInstructionInput, DeactivateDeveloperKey,
+    DeepLAdminClient, DeepLAdminClientBuilder, DeepLClient, DeepLClientBuilder,
+    ExportTranslationMemoryToFilepath, GetAllStyleRules, GetCustomTagUsageAnalytics,
+    GetLanguagePairUsageAnalytics, GetLanguagesForResource, GetUsageAnalytics,
     ImportTranslationMemoryFromFilepath, ListStyleProfiles, ListTranslationMemories,
-    ListTranslationMemorySegments, RephraseText, ReplaceMultilingualGlossaryDictionary,
-    ReplaceMultilingualGlossaryDictionaryFromCsv, ReplaceSpokenTermsList, TranslateDocument,
-    TranslateDocumentUpload, TranslateDocumentWaitUntilDone, TranslateText,
-    UpdateMultilingualGlossary, UpdateMultilingualGlossaryDictionary,
-    UpdateMultilingualGlossaryDictionaryFromCsv, UpdateMultilingualGlossaryName, UpdateSpokenTerms,
-    UpdateStyleProfile, UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction,
-    UpdateStyleRuleName, UploadTranslationMemoryFile, WaitUntilTranslationMemoryJobDone,
+    ListTranslationMemorySegments, RenameDeveloperKey, RephraseText,
+    ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
+    ReplaceSpokenTermsList, SetDeveloperKeyUsageLimits, TranslateDocument, TranslateDocumentUpload,
+    TranslateDocumentWaitUntilDone, TranslateText, UpdateMultilingualGlossary,
+    UpdateMultilingualGlossaryDictionary, UpdateMultilingualGlossaryDictionaryFromCsv,
+    UpdateMultilingualGlossaryName, UpdateSpokenTerms, UpdateStyleProfile,
+    UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction, UpdateStyleRuleName,
+    UploadTranslationMemoryFile, WaitUntilTranslationMemoryJobDone,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
 pub use types::{
-    ConfiguredRules, CustomInstruction, CustomInstructionRef, DocumentHandle, DocumentStatus,
-    DocumentStatusCode, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
-    LanguageFeature, LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport,
-    ModelType, MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    AdminDate, AdminUsageBreakdown, AdminUsageGroupBy, AdminUsageReport, ConfiguredRules,
+    CustomInstruction, CustomInstructionRef, CustomTagUsage, CustomTagUsageAggregateBy,
+    CustomTagUsageBreakdown, CustomTagUsageReport, DeveloperKey, DeveloperKeyRef,
+    DeveloperKeyUsageLimits, DeveloperKeyUsageLimitsUpdate, DocumentHandle, DocumentStatus,
+    DocumentStatusCode, Formality, GlossaryEntries, GlossaryLanguagePair, KeyUsage, Language,
+    LanguageFeature, LanguageInclude, LanguagePairUsage, LanguagePairUsageGroupBy,
+    LanguagePairUsageReport, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
+    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryRef, ResourceFeature, SentenceSplittingMode,
     SpokenTerms, SpokenTermsEntries, SpokenTermsList, SpokenTermsRef, StyleProfile,
     StyleProfileRef, StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,

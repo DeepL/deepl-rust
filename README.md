@@ -11,10 +11,11 @@ An async-first Rust client for the [DeepL API](https://developers.deepl.com).
 - **Write** (rephrase and correct), style rules, style profiles, spoken
   terms, and translation memories (metadata, segments, TMX import and export)
 - **Languages and usage** lookup
+- **Admin API** — developer keys and usage analytics, with `DeepLAdminClient`
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
   backoff, per-attempt timeouts, connection pooling, and typed errors
 
-Realtime voice, admin endpoints, and the legacy glossary v2 API are out of scope.
+Realtime voice and the legacy glossary v2 API are out of scope.
 
 ## Getting an authentication key
 
@@ -683,11 +684,80 @@ translation memory ID or job ID, `create_translation_memory_import` for an
 empty file name or a `content_length` of 0, and
 `upload_translation_memory_file` for an empty upload URL.
 
+### Admin API
+
+`DeepLAdminClient` manages the developer keys of your organization and reads
+its usage analytics. It needs an admin key, which cannot translate (and an
+admin key cannot be used with `DeepLClient`). Build it with
+`DeepLAdminClient::new(admin_key)` or `DeepLAdminClient::builder(admin_key)`,
+which takes the same options as `DeepLClient::builder` (see
+[Configuration](#configuration)); the default server is always
+`https://api.deepl.com`, also for a key ending in `:fx`.
+
+```rust
+use deepl::{AdminUsageGroupBy, DeepLAdminClient, DeveloperKeyUsageLimitsUpdate};
+
+let admin = DeepLAdminClient::new("your-admin-key")?;
+
+let key = admin.create_developer_key().label("Production").send().await?;
+let keys = admin.list_developer_keys().await?;
+let key = admin.rename_developer_key(&key, "Staging").send().await?;
+let limits = DeveloperKeyUsageLimitsUpdate::new()
+    .characters(Some(500_000))
+    .speech_to_text_milliseconds(None); // unlimited
+let key = admin.set_developer_key_usage_limits(&key, limits).send().await?;
+let key = admin.deactivate_developer_key(&key).send().await?;
+
+let report = admin
+    .get_usage_analytics("2026-10-01", "2026-10-31")
+    .group_by(AdminUsageGroupBy::Key)
+    .send()
+    .await?;
+for usage in &report.key_usages {
+    println!("{}: {}", usage.api_key, usage.usage.total_characters);
+}
+```
+
+Developer key methods take the key as its key ID or a `DeveloperKey`.
+
+| Method | Returns |
+|---|---|
+| `create_developer_key()` with `label(..)`; without a label the API names the key "DeepL API Key" | `DeveloperKey` |
+| `list_developer_keys()`; deactivated keys included | `Vec<DeveloperKey>` |
+| `deactivate_developer_key(key)`; deactivation is permanent | `DeveloperKey` |
+| `rename_developer_key(key, label)` | `DeveloperKey` |
+| `set_developer_key_usage_limits(key, limits)` | `DeveloperKey` |
+| `get_usage_analytics(start_date, end_date)` with `group_by(..)` (`Key` or `KeyAndDay`) | `AdminUsageReport` |
+| `get_custom_tag_usage_analytics(start_date, end_date)` with `aggregate_by(..)` (`Period` or `Day`) and `page(..)` | `CustomTagUsageReport` |
+| `get_language_pair_usage_analytics(start_date, end_date)` with `group_by(..)` (`Key`), `aggregate_by(..)` and `page(..)` | `LanguagePairUsageReport` |
+
+- `DeveloperKeyUsageLimitsUpdate` changes only the limits you set: `None` is
+  unlimited, `Some(0)` blocks that usage; a limit you do not set keeps its value.
+  A `DeveloperKey`'s `usage_limits` read `None` for unlimited.
+- The report dates take a `chrono::NaiveDate`, a `chrono::DateTime` or a
+  `YYYY-MM-DD` string, and are sent as `YYYY-MM-DD`. A `DateTime` is sent as
+  its UTC date, so local midnight in UTC+2 (`2026-10-20T00:00+02:00`) is sent
+  as `2026-10-19`. Both days are included. The API reads them as UTC days and
+  limits the range.
+- The custom tag and language pair reports are paginated: pass a report's
+  `next_page` to `page(..)` to get the following page; it is `None` on the
+  last page. The language pair report is empty for accounts without language
+  pair data.
+- The report times (`start_date`, `end_date`, `usage_date`) are UTC midnight
+  of the day, as `chrono::DateTime<Utc>`.
+
+`deactivate_developer_key`, `rename_developer_key` and
+`set_developer_key_usage_limits` return `Error::Argument` without sending a
+request for an empty key ID; the report methods do so for a date string that
+is not a valid `YYYY-MM-DD` date. `create_developer_key` is retried only when
+the request was not sent, so a retry never creates a second key.
+
 ### Enum values
 
 `Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
-`TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode` and
-`TranslationMemoryJobStatus` are open: each has an `Other(String)` variant for values this
+`TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode`,
+`TranslationMemoryJobStatus`, `AdminUsageGroupBy`, `CustomTagUsageAggregateBy`
+and `LanguagePairUsageGroupBy` are open: each has an `Other(String)` variant for values this
 version of the crate does not know. A new value in an API response lands in
 `Other` instead of failing the call. Option setters take the enum or any
 string, which is sent as given:
@@ -777,7 +847,8 @@ let client = deepl::DeepLClient::builder("your-key:fx")
 Request builders whose method sends a body (`translate_text`,
 `translate_texts`, `translate_document`, `translate_document_upload`,
 `rephrase_text`, `rephrase_texts`, `correct_text`, `correct_texts`, the
-glossary and style rule create and update methods) also take `extra_body_parameters(..)`: fields added to the
+glossary and style rule create and update methods, and the developer key
+methods of `DeepLAdminClient` except `list_developer_keys`) also take `extra_body_parameters(..)`: fields added to the
 body last, replacing a field the client sets, sent as given (`null` included).
 
 ### Retries
@@ -790,7 +861,8 @@ next one is 1.6 times the previous, at most 120 s, with ±23 % jitter.
 
 Calls that create a resource (`create_multilingual_glossary`,
 `create_multilingual_glossary_from_csv`, `create_style_rule`,
-`create_style_rule_custom_instruction`, `translate_document_upload`) are retried only when the request
+`create_style_rule_custom_instruction`, `translate_document_upload`,
+`create_developer_key`) are retried only when the request
 was not sent: on HTTP 429 and on failures before the request was written
 (including a proxy that closes the connection before answering). For these
 calls `should_retry()` is false for a 5xx answer or a failure after sending,
@@ -811,6 +883,7 @@ an issue.
 cargo build
 cargo test --all-targets   # offline tests; the real-API tests skip without a key
 DEEPL_AUTH_KEY=your-key cargo test --test live   # real-API tests; DEEPL_SERVER_URL overrides the server
+DEEPL_ADMIN_KEY=your-admin-key cargo test --test live admin   # Admin API real-API tests
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 ```

@@ -30,6 +30,12 @@ use crate::types::{
     WritingStyle, WritingTone,
 };
 
+pub use admin::{
+    CreateDeveloperKey, DeactivateDeveloperKey, DeepLAdminClient, DeepLAdminClientBuilder,
+    GetCustomTagUsageAnalytics, GetLanguagePairUsageAnalytics, GetUsageAnalytics,
+    RenameDeveloperKey, SetDeveloperKeyUsageLimits,
+};
+
 /// Wait between document and translation memory job status requests.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -4148,6 +4154,8 @@ pub struct DeepLClientBuilder {
     app_info: Option<(String, String)>,
     sleeper: Option<Arc<dyn Sleeper>>,
     accept_invalid_certs: bool,
+    /// Building a [`DeepLAdminClient`]: the default server ignores `:fx`.
+    admin: bool,
 }
 
 impl DeepLClientBuilder {
@@ -4163,6 +4171,7 @@ impl DeepLClientBuilder {
             app_info: None,
             sleeper: None,
             accept_invalid_certs: false,
+            admin: false,
         }
     }
 
@@ -4240,8 +4249,9 @@ impl DeepLClientBuilder {
     /// `proxy` that is not an absolute `http`/`https` URL with a host, or an
     /// invalid header name or value.
     pub fn build(mut self) -> Result<DeepLClient, Error> {
+        let key_name = if self.admin { "admin_key" } else { "auth_key" };
         let auth_key = AuthKey::new(&self.auth_key)
-            .ok_or_else(|| Error::Argument("auth_key must not be empty".to_string()))?;
+            .ok_or_else(|| Error::Argument(format!("{key_name} must not be empty")))?;
         let base_url = match self.server_url.take() {
             Some(url) if is_http_url(&url) => url.trim_end_matches('/').to_string(),
             // The value is left out of the message: it may contain credentials.
@@ -4250,13 +4260,13 @@ impl DeepLClientBuilder {
                     "server_url must be an absolute http or https URL with a host".to_string(),
                 ))
             }
-            None if auth_key.is_free() => FREE_API_URL.to_string(),
+            None if auth_key.is_free() && !self.admin => FREE_API_URL.to_string(),
             None => PRO_API_URL.to_string(),
         };
 
         let mut headers = HeaderMap::new();
         let mut auth = HeaderValue::from_str(&auth_key.header_value())
-            .map_err(|_| Error::Argument("auth_key contains invalid characters".to_string()))?;
+            .map_err(|_| Error::Argument(format!("{key_name} contains invalid characters")))?;
         auth.set_sensitive(true);
         headers.insert(reqwest::header::AUTHORIZATION, auth);
         let ua = user_agent(self.send_platform_info, self.app_info.as_ref());
@@ -4320,6 +4330,9 @@ impl DeepLClientBuilder {
             .map_err(|e| Error::Argument(e.without_url().to_string()))
     }
 }
+
+// After the macros above, which it uses.
+mod admin;
 
 #[cfg(test)]
 mod tests {
