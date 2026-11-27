@@ -42,7 +42,7 @@ Practices for this repo:
   Changelog](https://keepachangelog.com/) entry under `[Unreleased]`, using only
   the standard categories (Added/Changed/Deprecated/Removed/Fixed/Security).
 - **Docs** — public items carry rustdoc; behavior is verified against the
-  official [OpenAPI spec](https://github.com/DeepLcom/openapi).
+  official [OpenAPI spec](https://github.com/DeepL/openapi).
 
 ## Licensing
 

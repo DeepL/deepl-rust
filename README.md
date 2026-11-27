@@ -32,7 +32,7 @@ The crate is `deepl-rust` and is imported in code as `deepl`. Add it to your
 
 ```toml
 [dependencies]
-deepl-rust = { git = "https://github.com/DeepLcom/deepl-rust" }
+deepl-rust = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
