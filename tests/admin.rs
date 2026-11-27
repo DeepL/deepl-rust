@@ -479,6 +479,30 @@ async fn dates_are_sent_as_their_utc_day() {
 }
 
 #[tokio::test]
+async fn naive_date_times_are_sent_as_their_day() {
+    let (server, client) = expect(
+        "GET",
+        "/v2/admin/analytics",
+        None,
+        json!({"usage_report": {}}),
+    )
+    .await;
+    let start = NaiveDate::from_ymd_opt(2026, 10, 20)
+        .unwrap()
+        .and_hms_opt(23, 59, 59)
+        .unwrap();
+    let end = NaiveDate::from_ymd_opt(2026, 10, 31)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    client.get_usage_analytics(start, end).send().await.unwrap();
+    assert_eq!(
+        query(&server).await.as_deref(),
+        Some("start_date=2026-10-20&end_date=2026-10-31")
+    );
+}
+
+#[tokio::test]
 async fn a_date_string_that_is_not_yyyy_mm_dd_is_an_argument_error_without_a_request() {
     let server = MockServer::start().await;
     let client = client(&server);
