@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,6 +16,8 @@ use deepl::{
     TranslationMemoryJob, TranslationMemoryJobStatus,
 };
 use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -1410,4 +1413,95 @@ async fn export_to_filepath_wraps_a_failed_job_and_removes_the_output() {
         "{source:?}"
     );
     assert!(!output.exists());
+}
+
+fn export_job_downloading_from(url: &str) -> TranslationMemoryJob {
+    serde_json::from_value(job_json(
+        "export",
+        json!({ "status": "completed", "download_url": url }),
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn download_retries_a_5xx_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(DOWNLOAD_PATH))
+        .respond_with(Sequence::new([
+            ResponseTemplate::new(503),
+            ResponseTemplate::new(200).set_body_bytes(TMX),
+        ]))
+        .mount(&server)
+        .await;
+    let rec = RecordingSleeper::default();
+    let output = temp_path("export.tmx");
+
+    client_with(&server, &rec)
+        .download_translation_memory_export(
+            &export_job_downloading_from(&format!("{}{DOWNLOAD_PATH}", server.uri())),
+            &output,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(&output).unwrap(), TMX);
+    assert_eq!(requests_to(&server, DOWNLOAD_PATH).await.len(), 2);
+    assert_eq!(rec.delays().len(), 1);
+}
+
+/// A raw HTTP server that answers the first request with `first` and every
+/// later one with `rest`, closing each connection after the answer.
+async fn sequence_server(first: &'static [u8], rest: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let n = counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                // A GET has no body: the request ends with its headers.
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = socket.write_all(if n == 0 { first } else { rest }).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (format!("http://{addr}"), count)
+}
+
+#[tokio::test]
+async fn download_retries_a_cut_off_body_from_the_start() {
+    let (url, count) = sequence_server(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial-",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    )
+    .await;
+    let rec = RecordingSleeper::default();
+    let client = DeepLClient::builder("k")
+        .server_url(&url)
+        .sleeper(Arc::new(rec.clone()))
+        .build()
+        .unwrap();
+    let output = temp_path("export.tmx");
+
+    client
+        .download_translation_memory_export(
+            &export_job_downloading_from(&format!("{url}{DOWNLOAD_PATH}")),
+            &output,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    // Shorter than the cut-off first body, so nothing of it may remain.
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "ok");
 }
