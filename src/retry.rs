@@ -349,7 +349,7 @@ fn collect_io_kinds(err: &(dyn StdError + 'static), kinds: &mut Vec<io::ErrorKin
 }
 
 /// The message of a network failure: the whole source chain, without the URL.
-fn chain_message(e: &reqwest::Error) -> String {
+pub(crate) fn chain_message(e: &reqwest::Error) -> String {
     let mut message = e.to_string();
     let mut source = StdError::source(e);
     while let Some(err) = source {

@@ -73,7 +73,8 @@ pub enum Error {
         /// Whether a retry could succeed.
         should_retry: bool,
         /// The underlying HTTP client error, without the request URL; `None`
-        /// for an attempt timeout.
+        /// for an attempt timeout. Its concrete type is not part of the API
+        /// and can change in a minor release: do not downcast it.
         #[source]
         source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },

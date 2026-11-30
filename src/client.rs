@@ -1376,10 +1376,14 @@ impl DeepLClient {
     }
 
     /// Fetch the current status of a document translation.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the handle's
+    /// `document_id` is empty.
     pub async fn translate_document_get_status(
         &self,
         handle: &DocumentHandle,
     ) -> Result<DocumentStatus, Error> {
+        check_document_id(handle)?;
         let path = format!("/v2/document/{}", segment(&handle.document_id));
         let body = DocumentKeyBody {
             document_key: &handle.document_key,
@@ -1407,14 +1411,16 @@ impl DeepLClient {
     /// if the download fails.
     ///
     /// Returns [`Error::DocumentNotReady`] if the translation is not done (HTTP
-    /// 503, after retries), and [`Error::Io`] without sending a request if
-    /// `output` exists or cannot be created. A download cut off mid-body is
+    /// 503, after retries), [`Error::Argument`] without sending a request if
+    /// the handle's `document_id` is empty, and [`Error::Io`] without sending
+    /// a request if `output` exists or cannot be created. A download cut off mid-body is
     /// retried from the start.
     pub async fn translate_document_download(
         &self,
         handle: &DocumentHandle,
         output: impl AsRef<Path>,
     ) -> Result<(), Error> {
+        check_document_id(handle)?;
         let (output, file) = NewOutput::create(output.as_ref()).await?;
         self.download_into(handle, &file).await?;
         drop(file);
@@ -1610,6 +1616,13 @@ impl DeepLClient {
             .await?;
         Ok(())
     }
+}
+
+fn check_document_id(handle: &DocumentHandle) -> Result<(), Error> {
+    if handle.document_id.is_empty() {
+        return Err(Error::Argument("document_id must not be empty".to_string()));
+    }
+    Ok(())
 }
 
 /// Percent-encode an id for use as one URL path segment or query value
@@ -4324,11 +4337,17 @@ impl DeepLClientBuilder {
             }
             http = http.proxy(reqwest::Proxy::all(url.as_str()).map_err(|_| invalid())?);
         }
+        // reqwest has this method only when a TLS backend is compiled in.
+        #[cfg(any(
+            feature = "rustls-tls",
+            feature = "rustls-tls-native-roots",
+            feature = "native-tls"
+        ))]
         if self.accept_invalid_certs {
             http = http.danger_accept_invalid_certs(true);
         }
         http.build()
-            .map_err(|e| Error::Argument(e.without_url().to_string()))
+            .map_err(|e| Error::Argument(retry::chain_message(&e.without_url())))
     }
 }
 

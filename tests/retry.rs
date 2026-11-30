@@ -539,10 +539,6 @@ async fn a_connection_failure_keeps_its_cause_without_the_url() {
         .await
         .unwrap_err();
     let source = std::error::Error::source(&err).expect("connection error has a source");
-    assert!(
-        source.downcast_ref::<reqwest::Error>().is_some(),
-        "{source:?}"
-    );
     let mut chain = String::new();
     let mut cause = Some(source);
     while let Some(c) = cause {

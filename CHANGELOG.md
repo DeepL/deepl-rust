@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself, so `default-features = false, features = ["native-tls"]` no longer
   also builds `rustls`. With default features off, enable one TLS feature.
 
+### Fixed
+- `translate_document_get_status`, `translate_document_wait_until_done` and
+  `translate_document_download` return `Error::Argument` for a handle with an
+  empty `document_id`, without sending a request.
+- A failure to set up the HTTP client (for example no usable root
+  certificates) reports its cause in the `Error::Argument` message.
+
 ## [1.0.0] - 2026-11-30
 ### Added
 - First release of the DeepL Rust client library: crate `deepl-rust`, imported

@@ -685,7 +685,7 @@ download URL (not completed, or not an export).
 
 `import_translation_memory_from_filepath` returns `Error::Argument` if the
 input file does not exist. Every other failure of the two file helpers is an
-`Error::TranslationMemoryJob { job_id, job, source }` wrapping the cause:
+`Error::TranslationMemoryJob { job_id, job, source, .. }` wrapping the cause:
 `job_id` is set once the job was created and `job` holds the last status
 fetched, so the job can be resumed with
 `wait_until_translation_memory_job_done`. `status()` and `should_retry()`
@@ -818,21 +818,22 @@ that does not parse, or fewer results than texts sent) has no status:
 The enum and its struct variants are `#[non_exhaustive]`: match variants
 with `..` (`Error::NotFound { message, .. }`) and add a wildcard arm.
 `Error::Connection` and the two wrapping variants return their cause from
-`std::error::Error::source()`.
+`std::error::Error::source()`. The concrete type of the `Error::Connection`
+source is not part of the API: do not downcast it.
 
 | Variant | Meaning |
 |---|---|
-| `Error::Authorization { status, message }` | 401 or 403: the auth key is invalid or not allowed |
-| `Error::NotFound { message }` | 404 |
-| `Error::TooManyRequests { message }` | 429, after all retries |
-| `Error::QuotaExceeded { message }` | 456: character or document quota exceeded |
-| `Error::Api { status, message, should_retry }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
-| `Error::Connection { message, should_retry, source }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
+| `Error::Authorization { status, message, .. }` | 401 or 403: the auth key is invalid or not allowed |
+| `Error::NotFound { message, .. }` | 404 |
+| `Error::TooManyRequests { message, .. }` | 429, after all retries |
+| `Error::QuotaExceeded { message, .. }` | 456: character or document quota exceeded |
+| `Error::Api { status, message, should_retry, .. }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
+| `Error::Connection { message, should_retry, source, .. }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument(_)` | an invalid argument, raised before any request |
 | `Error::Io(_)` | local file read/write failure (document and translation memory file APIs) |
-| `Error::DocumentNotReady { message }` | 503 on a document download: the translation is not done |
-| `Error::DocumentTranslation { handle, source }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
-| `Error::TranslationMemoryJob { job_id, job, source }` | any failure of `import_translation_memory_from_filepath` (except a missing input file) or `export_translation_memory_to_filepath`; the job ID is kept once the job was created |
+| `Error::DocumentNotReady { message, .. }` | 503 on a document download: the translation is not done |
+| `Error::DocumentTranslation { handle, source, .. }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
+| `Error::TranslationMemoryJob { job_id, job, source, .. }` | any failure of `import_translation_memory_from_filepath` (except a missing input file) or `export_translation_memory_to_filepath`; the job ID is kept once the job was created |
 
 ### Configuration
 

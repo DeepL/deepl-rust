@@ -731,6 +731,28 @@ async fn download_to_an_existing_file_sends_no_request() {
     assert_eq!(std::fs::read(&output).unwrap(), b"keep me");
 }
 
+#[tokio::test]
+async fn an_empty_document_id_sends_no_request() {
+    let server = MockServer::start().await;
+    let client = client_for(&server.uri(), &RecordingSleeper::default());
+    let handle = DocumentHandle::new("", DOC_KEY);
+    let output = std::env::temp_dir().join(format!("deepl-empty-id-{}.txt", std::process::id()));
+
+    let err = client
+        .translate_document_get_status(&handle)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+    let err = client
+        .translate_document_download(&handle, &output)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+
+    assert_eq!(requests(&server).await, 0);
+    assert!(!output.exists(), "no output file is created");
+}
+
 /// A raw HTTP server that answers the first connection with `first` and every
 /// later one with `rest`, closing each connection after the answer.
 async fn sequence_server(first: &'static [u8], rest: &'static [u8]) -> (String, Arc<AtomicUsize>) {
