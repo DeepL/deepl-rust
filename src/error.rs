@@ -82,12 +82,20 @@ pub enum Error {
     },
 
     /// An argument is invalid; raised before any request is sent.
-    #[error("invalid argument: {0}")]
-    Argument(String),
+    #[error("invalid argument: {message}")]
+    #[non_exhaustive]
+    Argument {
+        /// What is wrong with the argument.
+        message: String,
+    },
 
     /// A local I/O failure reading an input file or writing an output file.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    #[error("I/O error: {cause}")]
+    #[non_exhaustive]
+    Io {
+        /// The I/O error.
+        cause: std::io::Error,
+    },
 
     /// HTTP 503 on a document download, after retries: the translation is not
     /// done yet.
@@ -138,6 +146,16 @@ fn api_display(status: &Option<u16>, message: &str) -> String {
 }
 
 impl Error {
+    pub(crate) fn argument(message: impl Into<String>) -> Self {
+        Error::Argument {
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn io(cause: std::io::Error) -> Self {
+        Error::Io { cause }
+    }
+
     /// The HTTP status of the failed response, if there was one.
     #[must_use]
     pub fn status(&self) -> Option<u16> {

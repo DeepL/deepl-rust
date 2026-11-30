@@ -242,7 +242,7 @@ async fn no_request_client() -> (MockServer, DeepLClient) {
 
 fn assert_argument<T: std::fmt::Debug>(result: Result<T, deepl::Error>) {
     assert!(
-        matches!(result, Err(deepl::Error::Argument(_))),
+        matches!(result, Err(deepl::Error::Argument { .. })),
         "expected Error::Argument, got {result:?}"
     );
 }

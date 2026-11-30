@@ -318,7 +318,7 @@ async fn empty_style_profile_ids_are_argument_errors_without_a_request() {
     ];
     for (label, future) in cases {
         let err = future.await.expect_err(label);
-        assert!(matches!(err, Error::Argument(_)), "{label}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{label}: {err:?}");
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 }

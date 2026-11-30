@@ -771,7 +771,7 @@ async fn invalid_arguments_fail_before_any_request() {
     ];
     for (label, future) in cases {
         let err = future.await.expect_err(label);
-        assert!(matches!(err, Error::Argument(_)), "{label}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{label}: {err:?}");
     }
 }
 
@@ -790,7 +790,7 @@ fn from_tsv_parses_lines_and_skips_empty_ones() {
 fn from_tsv_rejects_malformed_lines_and_duplicate_terms() {
     for tsv in ["a b", "a\tb\tc", "a\tb\na\tc"] {
         let err = GlossaryEntries::from_tsv(tsv).unwrap_err();
-        assert!(matches!(err, Error::Argument(_)), "{tsv:?}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{tsv:?}: {err:?}");
     }
 }
 

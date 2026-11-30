@@ -134,7 +134,7 @@ async fn language_resources_key_features_by_name() {
     assert!(!features["auto_detection"].needs_target_support);
     assert_eq!(
         resources[1].name,
-        LanguageResourceName::Other("example_documents".to_string())
+        LanguageResourceName::from("example_documents")
     );
     assert!(resources[1].features.is_empty());
 }
@@ -209,7 +209,7 @@ async fn languages_for_an_empty_resource_is_an_argument_error() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, Error::Argument(_)), "got {err:?}");
+    assert!(matches!(err, Error::Argument { .. }), "got {err:?}");
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

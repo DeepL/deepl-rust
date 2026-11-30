@@ -63,8 +63,8 @@ pub use types::{
     TranslationMemoryExport, TranslationMemoryImport, TranslationMemoryImportRef,
     TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobRef,
     TranslationMemoryJobResult, TranslationMemoryJobStatus, TranslationMemoryRef,
-    TranslationMemorySegment, TranslationMemorySegments, TranslationMemoryTargetSegment, Usage,
-    UsageDetail, UsageProduct, WriteResult, WritingStyle, WritingTone,
+    TranslationMemorySegment, TranslationMemorySegments, TranslationMemoryTargetSegment,
+    UnknownValue, Usage, UsageDetail, UsageProduct, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

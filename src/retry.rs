@@ -398,7 +398,7 @@ impl From<reqwest::Error> for ReadError {
 
 impl From<io::Error> for ReadError {
     fn from(e: io::Error) -> Self {
-        ReadError::Local(Error::Io(e))
+        ReadError::Local(Error::io(e))
     }
 }
 

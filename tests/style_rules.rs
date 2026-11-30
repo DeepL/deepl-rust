@@ -604,6 +604,6 @@ async fn invalid_arguments_fail_before_any_request() {
     ];
     for (label, future) in cases {
         let err = future.await.expect_err(label);
-        assert!(matches!(err, Error::Argument(_)), "{label}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{label}: {err:?}");
     }
 }

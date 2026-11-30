@@ -59,19 +59,21 @@ fn pro_usage() -> Value {
 async fn get_usage_parses_every_field() {
     let usage = get_usage(pro_usage()).await;
 
-    let character = usage.character.expect("character");
+    let character = usage.character.clone().expect("character");
     assert_eq!(
         (character.count, character.limit),
         (5_947_223, 1_000_000_000_000)
     );
-    let api_key = usage.api_key_character.expect("api_key_character");
+    let api_key = usage.api_key_character.clone().expect("api_key_character");
     assert_eq!((api_key.count, api_key.limit), (636, 1_000_000_000_000));
     let stt = usage
         .speech_to_text_minutes
+        .clone()
         .expect("speech_to_text_minutes");
     assert_eq!((stt.count, stt.limit), (30, 600));
     let sts = usage
         .speech_to_speech_minutes
+        .clone()
         .expect("speech_to_speech_minutes");
     assert_eq!((sts.count, sts.limit), (12, 600));
 
@@ -103,7 +105,7 @@ async fn get_usage_leaves_absent_fields_none() {
     let usage =
         get_usage(json!({ "character_count": 180_118, "character_limit": 1_250_000 })).await;
 
-    let character = usage.character.expect("character");
+    let character = usage.character.clone().expect("character");
     assert_eq!((character.count, character.limit), (180_118, 1_250_000));
     assert!(!character.limit_reached());
     assert_eq!(usage.api_key_character, None);
@@ -148,7 +150,7 @@ async fn any_character_limit_reached_considers_the_account_characters() {
     }))
     .await;
 
-    assert!(usage.character.unwrap().limit_reached());
+    assert!(usage.character.as_ref().unwrap().limit_reached());
     assert!(usage.any_character_limit_reached());
 }
 
@@ -160,7 +162,7 @@ async fn any_character_limit_reached_considers_the_api_key_characters() {
     }))
     .await;
 
-    assert!(usage.api_key_character.unwrap().limit_reached());
+    assert!(usage.api_key_character.as_ref().unwrap().limit_reached());
     assert!(usage.any_character_limit_reached());
 }
 
@@ -173,8 +175,16 @@ async fn any_character_limit_reached_ignores_speech_minutes() {
     }))
     .await;
 
-    assert!(usage.speech_to_text_minutes.unwrap().limit_reached());
-    assert!(usage.speech_to_speech_minutes.unwrap().limit_reached());
+    assert!(usage
+        .speech_to_text_minutes
+        .as_ref()
+        .unwrap()
+        .limit_reached());
+    assert!(usage
+        .speech_to_speech_minutes
+        .as_ref()
+        .unwrap()
+        .limit_reached());
     assert!(!usage.any_character_limit_reached());
 }
 
@@ -189,8 +199,8 @@ async fn get_usage_reads_an_unparseable_or_missing_time_as_none() {
 
     assert_eq!(usage.start_time, None);
     assert_eq!(usage.end_time, None);
-    let character = usage.character.expect("character");
+    let character = usage.character.clone().expect("character");
     assert_eq!((character.count, character.limit), (180_118, 1_250_000));
-    let api_key = usage.api_key_character.expect("api_key_character");
+    let api_key = usage.api_key_character.clone().expect("api_key_character");
     assert_eq!((api_key.count, api_key.limit), (636, 1_000_000));
 }

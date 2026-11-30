@@ -430,7 +430,7 @@ async fn upload_argument_errors_send_no_request() {
     ];
     for (case, upload) in cases {
         let err = upload.send().await.unwrap_err();
-        assert!(matches!(err, Error::Argument(_)), "{case}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{case}: {err:?}");
     }
     assert_eq!(requests(&server).await, 0);
 }
@@ -449,7 +449,7 @@ async fn upload_of_an_unreadable_input_is_an_io_error() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, Error::Io(_)), "{err:?}");
+    assert!(matches!(err, Error::Io { .. }), "{err:?}");
     assert_eq!(requests(&server).await, 0);
 }
 
@@ -726,7 +726,7 @@ async fn download_to_an_existing_file_sends_no_request() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, Error::Io(_)), "{err:?}");
+    assert!(matches!(err, Error::Io { .. }), "{err:?}");
     assert_eq!(requests(&server).await, 0);
     assert_eq!(std::fs::read(&output).unwrap(), b"keep me");
 }
@@ -742,12 +742,12 @@ async fn an_empty_document_id_sends_no_request() {
         .translate_document_get_status(&handle)
         .await
         .unwrap_err();
-    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+    assert!(matches!(err, Error::Argument { .. }), "{err:?}");
     let err = client
         .translate_document_download(&handle, &output)
         .await
         .unwrap_err();
-    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+    assert!(matches!(err, Error::Argument { .. }), "{err:?}");
 
     assert_eq!(requests(&server).await, 0);
     assert!(!output.exists(), "no output file is created");
@@ -944,7 +944,7 @@ async fn translate_document_with_a_missing_input_is_an_unwrapped_argument_error(
         .await
         .unwrap_err();
 
-    assert!(matches!(err, Error::Argument(_)), "{err:?}");
+    assert!(matches!(err, Error::Argument { .. }), "{err:?}");
     assert_eq!(requests(&server).await, 0);
     assert!(!output.exists());
 }
@@ -964,7 +964,7 @@ async fn translate_document_to_an_existing_output_fails_before_any_request() {
 
     assert!(
         matches!(&err, Error::DocumentTranslation { handle: None, cause: source, .. }
-            if matches!(source.as_ref(), Error::Io(_))),
+            if matches!(source.as_ref(), Error::Io { .. })),
         "{err:?}"
     );
     assert_eq!(requests(&server).await, 0);
@@ -987,7 +987,7 @@ async fn translate_document_wraps_upload_argument_errors() {
 
     assert!(
         matches!(&err, Error::DocumentTranslation { handle: None, cause: source, .. }
-            if matches!(source.as_ref(), Error::Argument(_))),
+            if matches!(source.as_ref(), Error::Argument { .. })),
         "{err:?}"
     );
     assert_eq!(requests(&server).await, 0);

@@ -775,10 +775,10 @@ the request was not sent, so a retry never creates a second key.
 `Formality`, `ModelType`, `SentenceSplittingMode`, `TagHandlingMode`,
 `TagHandlingVersion`, `WritingStyle`, `WritingTone`, `DocumentStatusCode`,
 `TranslationMemoryJobStatus`, `AdminUsageGroupBy`, `CustomTagUsageAggregateBy`
-and `LanguagePairUsageGroupBy` are open: each has an `Other(String)` variant for values this
-version of the crate does not know. A new value in an API response lands in
-`Other` instead of failing the call. Option setters take the enum or any
-string, which is sent as given:
+and `LanguagePairUsageGroupBy` are open: each has an `Unknown` variant for
+values this version of the crate does not know. A new value in an API response
+lands in `Unknown` instead of failing the call. Option setters take the enum or
+any string, which is sent as given:
 
 ```rust
 use deepl::{Formality, ModelType};
@@ -789,10 +789,15 @@ let result = client
     .model_type("quality_optimized") // same as ModelType::QualityOptimized
     .send()
     .await?;
-if let Some(ModelType::Other(model)) = &result.model_type_used {
+if let Some(ModelType::Unknown(model)) = &result.model_type_used {
     println!("served by a model this crate does not know yet: {model}");
 }
 ```
+
+An `Unknown` value cannot be built or matched by its text, because a later
+version of the crate can add a variant for it. Build one with `From<&str>`
+(`ModelType::from("next_gen")`, which gives the known variant once there is
+one) and compare values with `as_str()`.
 
 Match on these enums with a wildcard arm (`_ => ...`): they are
 `#[non_exhaustive]`, so new variants are not a breaking change.
@@ -833,8 +838,8 @@ of the API: do not downcast it.
 | `Error::QuotaExceeded { message, .. }` | 456: character or document quota exceeded |
 | `Error::Api { status, message, should_retry, .. }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
 | `Error::Connection { message, should_retry, cause, .. }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
-| `Error::Argument(_)` | an invalid argument, raised before any request |
-| `Error::Io(_)` | local file read/write failure (document and translation memory file APIs) |
+| `Error::Argument { message, .. }` | an invalid argument, raised before any request |
+| `Error::Io { cause, .. }` | local file read/write failure (document and translation memory file APIs) |
 | `Error::DocumentNotReady { message, .. }` | 503 on a document download: the translation is not done |
 | `Error::DocumentTranslation { handle, cause, .. }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
 | `Error::TranslationMemoryJob { job_id, job, cause, .. }` | any failure of `import_translation_memory_from_filepath` (except a missing input file) or `export_translation_memory_to_filepath`; the job ID is kept once the job was created |

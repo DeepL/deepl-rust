@@ -97,7 +97,7 @@ fn the_default_server_ignores_the_free_key_suffix() {
 #[test]
 fn an_empty_admin_key_is_an_argument_error() {
     let err = DeepLAdminClient::new(" \n").unwrap_err();
-    assert!(matches!(&err, Error::Argument(m) if m.contains("admin_key")));
+    assert!(matches!(&err, Error::Argument { message: m, .. } if m.contains("admin_key")));
 }
 
 #[tokio::test]
@@ -332,7 +332,7 @@ async fn an_empty_key_id_is_an_argument_error_without_a_request() {
                 .await,
         ];
         for result in results {
-            assert!(matches!(result, Err(Error::Argument(_))), "{result:?}");
+            assert!(matches!(result, Err(Error::Argument { .. })), "{result:?}");
         }
     }
     no_requests(&server).await;
@@ -448,10 +448,7 @@ async fn usage_analytics_without_group_by_reads_absent_fields_as_none() {
     assert_eq!(report.total_usage, None);
     assert_eq!(report.start_date, None);
     assert_eq!(report.end_date, None);
-    assert_eq!(
-        report.group_by,
-        Some(AdminUsageGroupBy::Other("per_region".to_string()))
-    );
+    assert_eq!(report.group_by, Some(AdminUsageGroupBy::from("per_region")));
     assert_eq!(report.key_usages.len(), 1);
     assert!(report.key_and_day_usages.is_empty());
 }
@@ -532,7 +529,7 @@ async fn a_date_string_that_is_not_yyyy_mm_dd_is_an_argument_error_without_a_req
         ];
         for result in results {
             assert!(
-                matches!(result, Err(Error::Argument(_))),
+                matches!(result, Err(Error::Argument { .. })),
                 "{bad:?}: {result:?}"
             );
         }

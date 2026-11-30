@@ -571,7 +571,7 @@ async fn get_job_reads_status_metadata_error_and_unknown_statuses() {
     let unknown = job_with(json!({"status": "paused"}));
     assert_eq!(
         unknown.status(),
-        Some(&TranslationMemoryJobStatus::Other("paused".to_string()))
+        Some(&TranslationMemoryJobStatus::from("paused"))
     );
     assert!(unknown.ok());
     assert!(!unknown.done());
@@ -651,7 +651,7 @@ async fn invalid_arguments_fail_before_any_request() {
     ];
     for (label, future) in cases {
         let err = future.await.expect_err(label);
-        assert!(matches!(err, Error::Argument(_)), "{label}: {err:?}");
+        assert!(matches!(err, Error::Argument { .. }), "{label}: {err:?}");
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 }
@@ -1095,7 +1095,7 @@ async fn download_fails_before_any_request_without_url_or_with_an_existing_outpu
         .download_translation_memory_export(&completed, &existing)
         .await
         .unwrap_err();
-    assert!(matches!(&err, Error::Io(_)), "{err:?}");
+    assert!(matches!(&err, Error::Io { .. }), "{err:?}");
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
     assert!(server.received_requests().await.unwrap().is_empty());
 }
@@ -1241,7 +1241,7 @@ async fn import_from_filepath_input_errors() {
         .send()
         .await
         .unwrap_err();
-    assert!(matches!(&err, Error::Argument(_)), "{err:?}");
+    assert!(matches!(&err, Error::Argument { .. }), "{err:?}");
 
     let empty = input_file("empty.tmx", b"");
     let err = c
@@ -1251,7 +1251,7 @@ async fn import_from_filepath_input_errors() {
         .unwrap_err();
     assert!(
         matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
-            if matches!(**source, Error::Argument(_))),
+            if matches!(**source, Error::Argument { .. })),
         "{err:?}"
     );
 
@@ -1264,7 +1264,7 @@ async fn import_from_filepath_input_errors() {
         .unwrap_err();
     assert!(
         matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
-            if matches!(**source, Error::Io(_))),
+            if matches!(**source, Error::Io { .. })),
         "{err:?}"
     );
     assert!(server.received_requests().await.unwrap().is_empty());
@@ -1356,7 +1356,7 @@ async fn export_to_filepath_checks_the_output_before_any_request() {
 
     assert!(
         matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
-            if matches!(**source, Error::Io(_))),
+            if matches!(**source, Error::Io { .. })),
         "{err:?}"
     );
     assert_eq!(std::fs::read(&existing).unwrap(), b"keep");
@@ -1369,7 +1369,7 @@ async fn export_to_filepath_checks_the_output_before_any_request() {
         .unwrap_err();
     assert!(
         matches!(&err, Error::TranslationMemoryJob { job_id: None, cause: source, .. }
-            if matches!(**source, Error::Argument(_))),
+            if matches!(**source, Error::Argument { .. })),
         "{err:?}"
     );
     assert!(!output.exists());

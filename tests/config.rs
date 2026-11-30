@@ -178,7 +178,7 @@ async fn a_path_prefix_in_server_url_is_kept() {
 #[test]
 fn empty_auth_key_is_an_argument_error() {
     for key in ["", "  \n"] {
-        assert!(matches!(DeepLClient::new(key), Err(Error::Argument(_))));
+        assert!(matches!(DeepLClient::new(key), Err(Error::Argument { .. })));
     }
 }
 
@@ -192,7 +192,7 @@ fn server_url_must_be_an_absolute_http_url_with_a_host() {
         "",
     ] {
         let result = DeepLClient::builder("k").server_url(url).build();
-        assert!(matches!(result, Err(Error::Argument(_))), "{url}");
+        assert!(matches!(result, Err(Error::Argument { .. })), "{url}");
     }
     for url in ["http://example.com", "https://example.com:8443/base"] {
         assert!(
@@ -206,7 +206,7 @@ fn server_url_must_be_an_absolute_http_url_with_a_host() {
 fn invalid_proxy_is_an_argument_error() {
     for proxy in ["not a url", "ftp://proxy:21", "http://"] {
         let result = DeepLClient::builder("k").proxy(proxy).build();
-        assert!(matches!(result, Err(Error::Argument(_))), "{proxy}");
+        assert!(matches!(result, Err(Error::Argument { .. })), "{proxy}");
     }
 }
 
@@ -215,7 +215,7 @@ fn invalid_header_is_an_argument_error() {
     let result = DeepLClient::builder("k")
         .headers([("bad name", "v")])
         .build();
-    assert!(matches!(result, Err(Error::Argument(_))));
+    assert!(matches!(result, Err(Error::Argument { .. })));
 }
 
 #[test]

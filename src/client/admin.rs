@@ -241,7 +241,7 @@ impl DeepLAdminClient {
 /// The key ID sent as `key_id`; an empty one is an argument error.
 fn key_id(key: &DeveloperKeyRef) -> Result<&str, Error> {
     if key.0.is_empty() {
-        return Err(Error::Argument("key must not be empty".to_string()));
+        return Err(Error::argument("key must not be empty".to_string()));
     }
     Ok(&key.0)
 }

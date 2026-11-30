@@ -1121,7 +1121,7 @@ impl DeepLClient {
     ) -> Result<TranslationMemoryJob, Error> {
         let job = job.into();
         if job.0.is_empty() {
-            return Err(Error::Argument("job must not be empty".to_string()));
+            return Err(Error::argument("job must not be empty".to_string()));
         }
         let path = format!("/v3/translation_memories/jobs/{}", segment(&job.0));
         self.get_json(&path, &[]).await
@@ -1250,7 +1250,7 @@ impl DeepLClient {
         content_type: &str,
     ) -> Result<(), Error> {
         if upload_url.is_empty() {
-            return Err(Error::Argument("upload_url must not be empty".to_string()));
+            return Err(Error::argument("upload_url must not be empty".to_string()));
         }
         let length = content.len();
         retry::send(self.sleeper.as_ref(), &self.retry, RetryClass::Full, || {
@@ -1599,7 +1599,7 @@ impl DeepLClient {
         extra: &Map<String, Value>,
         class: RetryClass,
     ) -> Result<T, Error> {
-        let mut value = serde_json::to_value(body).map_err(|e| Error::Argument(e.to_string()))?;
+        let mut value = serde_json::to_value(body).map_err(|e| Error::argument(e.to_string()))?;
         if let Value::Object(fields) = &mut value {
             fields.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
@@ -1620,7 +1620,7 @@ impl DeepLClient {
 
 fn check_document_id(handle: &DocumentHandle) -> Result<(), Error> {
     if handle.document_id.is_empty() {
-        return Err(Error::Argument("document_id must not be empty".to_string()));
+        return Err(Error::argument("document_id must not be empty".to_string()));
     }
     Ok(())
 }
@@ -1681,7 +1681,8 @@ impl NewOutput {
             .write(true)
             .create_new(true)
             .open(path)
-            .await?;
+            .await
+            .map_err(Error::io)?;
         let guard = NewOutput {
             path: Some(path.to_path_buf()),
         };
@@ -1705,12 +1706,12 @@ impl Drop for NewOutput {
 async fn read_input(input: &Path) -> Result<Vec<u8>, Error> {
     tokio::fs::read(input).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => missing_input(input),
-        _ => Error::Io(e),
+        _ => Error::io(e),
     })
 }
 
 fn missing_input(input: &Path) -> Error {
-    Error::Argument(format!("input file does not exist: {}", input.display()))
+    Error::argument(format!("input file does not exist: {}", input.display()))
 }
 
 /// Write a response body to `file` from its start, replacing what an earlier,
@@ -2184,10 +2185,10 @@ impl WriteRequest {
 
     fn check(&self) -> Result<(), Error> {
         if self.text.iter().any(String::is_empty) {
-            return Err(Error::Argument("text must not be empty".to_string()));
+            return Err(Error::argument("text must not be empty".to_string()));
         }
         if self.target_lang.as_deref() == Some("") {
-            return Err(Error::Argument(
+            return Err(Error::argument(
                 "target_lang must not be empty; leave it unset to keep the language of the text"
                     .to_string(),
             ));
@@ -2230,10 +2231,10 @@ impl CustomInstructionInput {
 
     fn check(&self) -> Result<(), Error> {
         if self.label.is_empty() {
-            return Err(Error::Argument("label must not be empty".to_string()));
+            return Err(Error::argument("label must not be empty".to_string()));
         }
         if self.prompt.is_empty() {
-            return Err(Error::Argument("prompt must not be empty".to_string()));
+            return Err(Error::argument("prompt must not be empty".to_string()));
         }
         check_source_language(self.source_language.as_deref())
     }
@@ -2241,7 +2242,7 @@ impl CustomInstructionInput {
 
 fn check_source_language(lang: Option<&str>) -> Result<(), Error> {
     if lang == Some("") {
-        return Err(Error::Argument(
+        return Err(Error::argument(
             "source_language must not be empty; leave it unset for every source language"
                 .to_string(),
         ));
@@ -2251,7 +2252,7 @@ fn check_source_language(lang: Option<&str>) -> Result<(), Error> {
 
 fn style_rule_path(style_rule: &StyleRuleRef, suffix: &str) -> Result<String, Error> {
     if style_rule.0.is_empty() {
-        return Err(Error::Argument("style_rule must not be empty".to_string()));
+        return Err(Error::argument("style_rule must not be empty".to_string()));
     }
     Ok(format!(
         "/v3/style_rules/{}{suffix}",
@@ -2265,7 +2266,7 @@ fn custom_instruction_path(
 ) -> Result<String, Error> {
     let base = style_rule_path(style_rule, "/custom_instructions")?;
     if instruction.0.is_empty() {
-        return Err(Error::Argument("instruction must not be empty".to_string()));
+        return Err(Error::argument("instruction must not be empty".to_string()));
     }
     Ok(format!("{base}/{}", segment(&instruction.0)))
 }
@@ -2345,10 +2346,10 @@ impl CreateStyleRule<'_> {
     /// Check the arguments, then create the style rule list.
     pub async fn send(self) -> Result<StyleRuleInfo, Error> {
         if self.req.name.is_empty() {
-            return Err(Error::Argument("name must not be empty".to_string()));
+            return Err(Error::argument("name must not be empty".to_string()));
         }
         if self.req.language.is_empty() {
-            return Err(Error::Argument("language must not be empty".to_string()));
+            return Err(Error::argument("language must not be empty".to_string()));
         }
         for instruction in self.req.custom_instructions.iter().flatten() {
             check_source_language(instruction.source_language.as_deref())?;
@@ -2392,7 +2393,7 @@ impl UpdateStyleRuleName<'_> {
     pub async fn send(self) -> Result<StyleRuleInfo, Error> {
         let path = style_rule_path(&self.style_rule, "")?;
         if self.name.is_empty() {
-            return Err(Error::Argument("name must not be empty".to_string()));
+            return Err(Error::argument("name must not be empty".to_string()));
         }
         let body = NameBody { name: self.name };
         self.client
@@ -2430,7 +2431,7 @@ impl UpdateStyleRuleConfiguredRules<'_> {
 
 fn style_profile_path(style_profile: &StyleProfileRef) -> Result<String, Error> {
     if style_profile.0.is_empty() {
-        return Err(Error::Argument(
+        return Err(Error::argument(
             "style_profile must not be empty".to_string(),
         ));
     }
@@ -2619,7 +2620,7 @@ fn translation_memory_path(
     suffix: &str,
 ) -> Result<String, Error> {
     if translation_memory.0.is_empty() {
-        return Err(Error::Argument(
+        return Err(Error::argument(
             "translation_memory must not be empty".to_string(),
         ));
     }
@@ -2790,10 +2791,10 @@ impl CreateTranslationMemoryImport<'_> {
     /// Check the arguments, then create the import job.
     pub async fn send(self) -> Result<TranslationMemoryImport, Error> {
         if self.file_name.is_empty() {
-            return Err(Error::Argument("file_name must not be empty".to_string()));
+            return Err(Error::argument("file_name must not be empty".to_string()));
         }
         if self.content_length == 0 {
-            return Err(Error::Argument(
+            return Err(Error::argument(
                 "content_length must be greater than 0".to_string(),
             ));
         }
@@ -2941,7 +2942,7 @@ impl ImportTranslationMemoryFromFilepath<'_> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(missing_input(&self.input))
             }
-            Err(e) => return Err(translation_memory_job_error(None, None, Error::Io(e))),
+            Err(e) => return Err(translation_memory_job_error(None, None, Error::io(e))),
         };
         let file_name = self
             .input
@@ -3060,7 +3061,7 @@ fn translation_memory_job_error(
 /// is an argument error.
 fn spoken_terms_path(spoken_terms: &SpokenTermsRef, suffix: &str) -> Result<String, Error> {
     if spoken_terms.0.is_empty() {
-        return Err(Error::Argument(
+        return Err(Error::argument(
             "spoken_terms must not be empty".to_string(),
         ));
     }
@@ -3072,7 +3073,7 @@ fn spoken_terms_path(spoken_terms: &SpokenTermsRef, suffix: &str) -> Result<Stri
 
 fn check_lang(lang: &str) -> Result<&str, Error> {
     if lang.is_empty() {
-        return Err(Error::Argument("lang must not be empty".to_string()));
+        return Err(Error::argument("lang must not be empty".to_string()));
     }
     Ok(lang)
 }
@@ -3322,7 +3323,7 @@ struct TranslateRequest {
 
 impl TranslateRequest {
     fn check(&self) -> Result<(), Error> {
-        let argument = |message: &str| Err(Error::Argument(message.to_string()));
+        let argument = |message: &str| Err(Error::argument(message.to_string()));
         if self.text.iter().any(String::is_empty) {
             return argument("text must not be empty");
         }
@@ -3356,17 +3357,17 @@ impl TranslateRequest {
 /// error.
 fn glossary_path(glossary: &MultilingualGlossaryRef, suffix: &str) -> Result<String, Error> {
     if glossary.0.is_empty() {
-        return Err(Error::Argument("glossary must not be empty".to_string()));
+        return Err(Error::argument("glossary must not be empty".to_string()));
     }
     Ok(format!("/v3/glossaries/{}{suffix}", segment(&glossary.0)))
 }
 
 fn check_language_pair(source_lang: &str, target_lang: &str) -> Result<(), Error> {
     if source_lang.is_empty() {
-        return Err(Error::Argument("source_lang must not be empty".to_string()));
+        return Err(Error::argument("source_lang must not be empty".to_string()));
     }
     if target_lang.is_empty() {
-        return Err(Error::Argument("target_lang must not be empty".to_string()));
+        return Err(Error::argument("target_lang must not be empty".to_string()));
     }
     Ok(())
 }
@@ -3389,7 +3390,7 @@ impl<'a> DictionaryBody<'a> {
     ) -> Result<Self, Error> {
         check_language_pair(&dictionary.source_lang, &dictionary.target_lang)?;
         if require_entries && dictionary.entries.is_empty() {
-            return Err(Error::Argument(
+            return Err(Error::argument(
                 "glossary dictionary entries must not be empty".to_string(),
             ));
         }
@@ -3427,7 +3428,7 @@ impl CsvDictionary {
     fn body(&self, require_csv: bool) -> Result<DictionaryBody<'_>, Error> {
         check_language_pair(&self.source_lang, &self.target_lang)?;
         if require_csv && self.csv.is_empty() {
-            return Err(Error::Argument("csv must not be empty".to_string()));
+            return Err(Error::argument("csv must not be empty".to_string()));
         }
         Ok(DictionaryBody {
             source_lang: &self.source_lang,
@@ -3447,7 +3448,7 @@ struct CreateGlossaryBody<'a> {
 impl<'a> CreateGlossaryBody<'a> {
     fn new(name: &'a str, dictionaries: Vec<DictionaryBody<'a>>) -> Result<Self, Error> {
         if name.is_empty() {
-            return Err(Error::Argument("name must not be empty".to_string()));
+            return Err(Error::argument("name must not be empty".to_string()));
         }
         Ok(CreateGlossaryBody { name, dictionaries })
     }
@@ -3513,7 +3514,7 @@ impl CreateMultilingualGlossary<'_> {
     /// Check the arguments, then create the glossary.
     pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
         if self.dictionaries.is_empty() {
-            return Err(Error::Argument(
+            return Err(Error::argument(
                 "dictionaries must not be empty".to_string(),
             ));
         }
@@ -3620,7 +3621,7 @@ impl GetLanguagesForResource<'_> {
     /// is empty.
     pub async fn send(self) -> Result<Vec<LanguageSupport>, Error> {
         if self.resource.as_str().is_empty() {
-            return Err(Error::Argument("resource must not be empty".to_string()));
+            return Err(Error::argument("resource must not be empty".to_string()));
         }
         self.client
             .languages_for(self.resource, &self.include)
@@ -3644,7 +3645,7 @@ impl UpdateMultilingualGlossaryName<'_> {
     pub async fn send(self) -> Result<MultilingualGlossaryInfo, Error> {
         let path = glossary_path(&self.glossary, "")?;
         if self.name.is_empty() {
-            return Err(Error::Argument("name must not be empty".to_string()));
+            return Err(Error::argument("name must not be empty".to_string()));
         }
         let body = UpdateGlossaryBody {
             name: Some(&self.name),
@@ -3790,7 +3791,7 @@ impl DocumentOptions {
     }
 
     fn check(&self) -> Result<(), Error> {
-        let argument = |message: &str| Err(Error::Argument(message.to_string()));
+        let argument = |message: &str| Err(Error::argument(message.to_string()));
         if self.target_lang.is_empty() {
             return argument("target_lang must not be empty");
         }
@@ -4265,12 +4266,12 @@ impl DeepLClientBuilder {
     pub fn build(mut self) -> Result<DeepLClient, Error> {
         let key_name = if self.admin { "admin_key" } else { "auth_key" };
         let auth_key = AuthKey::new(&self.auth_key)
-            .ok_or_else(|| Error::Argument(format!("{key_name} must not be empty")))?;
+            .ok_or_else(|| Error::argument(format!("{key_name} must not be empty")))?;
         let base_url = match self.server_url.take() {
             Some(url) if is_http_url(&url) => url.trim_end_matches('/').to_string(),
             // The value is left out of the message: it may contain credentials.
             Some(_) => {
-                return Err(Error::Argument(
+                return Err(Error::argument(
                     "server_url must be an absolute http or https URL with a host".to_string(),
                 ))
             }
@@ -4280,23 +4281,23 @@ impl DeepLClientBuilder {
 
         let mut headers = HeaderMap::new();
         let mut auth = HeaderValue::from_str(&auth_key.header_value())
-            .map_err(|_| Error::Argument(format!("{key_name} contains invalid characters")))?;
+            .map_err(|_| Error::argument(format!("{key_name} contains invalid characters")))?;
         auth.set_sensitive(true);
         headers.insert(reqwest::header::AUTHORIZATION, auth);
         let ua = user_agent(self.send_platform_info, self.app_info.as_ref());
         headers.insert(
             reqwest::header::USER_AGENT,
             HeaderValue::from_str(&ua)
-                .map_err(|_| Error::Argument("app_info contains invalid characters".to_string()))?,
+                .map_err(|_| Error::argument("app_info contains invalid characters".to_string()))?,
         );
         for (name, value) in &self.headers {
             let name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| Error::Argument(format!("invalid header name: {name:?}")))?;
+                .map_err(|_| Error::argument(format!("invalid header name: {name:?}")))?;
             if SDK_OWNED_HEADERS.contains(&name.as_str()) {
                 continue;
             }
             let value = HeaderValue::from_str(value).map_err(|_| {
-                Error::Argument(format!("invalid value for header {}", name.as_str()))
+                Error::argument(format!("invalid value for header {}", name.as_str()))
             })?;
             headers.insert(name, value);
         }
@@ -4328,7 +4329,7 @@ impl DeepLClientBuilder {
             .connector_layer(retry::PhaseLayer);
         if let Some(url) = &self.proxy {
             let invalid = || {
-                Error::Argument(
+                Error::argument(
                     "proxy must be an absolute http or https URL with a host".to_string(),
                 )
             };
@@ -4347,7 +4348,7 @@ impl DeepLClientBuilder {
             http = http.danger_accept_invalid_certs(true);
         }
         http.build()
-            .map_err(|e| Error::Argument(retry::chain_message(&e.without_url())))
+            .map_err(|e| Error::argument(retry::chain_message(&e.without_url())))
     }
 }
 

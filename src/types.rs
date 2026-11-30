@@ -5,8 +5,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
+/// A value of an open enum that this version of the crate does not know.
+///
+/// It cannot be built or matched by its text: a later version can add a
+/// variant for the value, and code that matched the text would then silently
+/// stop matching. Build one through the enum's `From<&str>`, read it with
+/// [`as_str`](Self::as_str), and compare enum values with their `as_str()`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnknownValue(String);
+
+impl UnknownValue {
+    /// The value as sent on the wire.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for UnknownValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Defines an open enum: known wire values map to variants, any other string
-/// lands in `Other`, so a value the API adds later never fails a call.
+/// lands in `Unknown`, so a value the API adds later never fails a call.
 macro_rules! open_enum {
     (
         $(#[$meta:meta])*
@@ -20,8 +43,8 @@ macro_rules! open_enum {
         pub enum $name {
             $( $(#[$vmeta])* $variant, )+
             /// A value this version of the crate does not know, sent and
-            /// received as given.
-            Other(String),
+            /// received as given. Build it with `From<&str>`.
+            Unknown(UnknownValue),
         }
 
         impl $name {
@@ -30,7 +53,7 @@ macro_rules! open_enum {
             pub fn as_str(&self) -> &str {
                 match self {
                     $( Self::$variant => $wire, )+
-                    Self::Other(value) => value,
+                    Self::Unknown(value) => value.as_str(),
                 }
             }
         }
@@ -39,7 +62,7 @@ macro_rules! open_enum {
             fn from(value: &str) -> Self {
                 match value {
                     $( $wire $(| $alias)* => Self::$variant, )+
-                    other => Self::Other(other.to_string()),
+                    other => Self::Unknown(UnknownValue(other.to_string())),
                 }
             }
         }
@@ -48,7 +71,7 @@ macro_rules! open_enum {
             fn from(value: String) -> Self {
                 match value.as_str() {
                     $( $wire $(| $alias)* => Self::$variant, )+
-                    _ => Self::Other(value),
+                    _ => Self::Unknown(UnknownValue(value)),
                 }
             }
         }
@@ -177,7 +200,7 @@ pub(crate) struct TranslateResponse {
 /// A language for text translation, from
 /// [`get_source_languages`](crate::DeepLClient::get_source_languages) or
 /// [`get_target_languages`](crate::DeepLClient::get_target_languages).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Language {
     /// The language code in upper case (e.g. `"EN"`, `"DE"`, `"PT-BR"`).
@@ -202,7 +225,7 @@ impl Language {
 
 /// One source/target language pair supported for glossaries, from
 /// [`get_glossary_languages`](crate::DeepLClient::get_glossary_languages).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct GlossaryLanguagePair {
     /// The glossary's source language code, in upper case.
@@ -258,7 +281,7 @@ open_enum! {
 
 /// A feature of a [`LanguageResource`], and which side of a language pair
 /// must support it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct ResourceFeature {
     /// The feature name, matching the keys of [`LanguageSupport::features`].
@@ -275,7 +298,7 @@ pub struct ResourceFeature {
 
 /// A DeepL API resource and its features, from
 /// [`get_language_resources`](crate::DeepLClient::get_language_resources).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct LanguageResource {
     /// The resource name.
@@ -293,7 +316,7 @@ fn features_by_name<'de, D: serde::Deserializer<'de>>(
 }
 
 /// Support of one feature by a [`LanguageSupport`] language.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct LanguageFeature {
     /// The feature's availability for this language (e.g. `"stable"`,
@@ -303,7 +326,7 @@ pub struct LanguageFeature {
 
 /// A language supported by a resource, from
 /// [`get_languages_for_resource`](crate::DeepLClient::get_languages_for_resource).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct LanguageSupport {
     /// The language code as the API returns it (BCP 47, e.g. `"de"`,
@@ -359,12 +382,12 @@ impl GlossaryEntries {
             let mut parts = line.split('\t');
             let (Some(source), Some(target), None) = (parts.next(), parts.next(), parts.next())
             else {
-                return Err(Error::Argument(format!(
+                return Err(Error::argument(format!(
                     "glossary entry must contain exactly one tab: {line:?}"
                 )));
             };
             if entries.get(source).is_some() {
-                return Err(Error::Argument(format!(
+                return Err(Error::argument(format!(
                     "duplicate source term in glossary entries: {source:?}"
                 )));
             }
@@ -452,14 +475,14 @@ impl<K: Into<String>, V: Into<String>, const N: usize> From<[(K, V); N]> for Glo
 pub(crate) fn check_term<'a>(term: &'a str, kind: &str) -> Result<&'a str, Error> {
     let trimmed = term.trim();
     if trimmed.is_empty() {
-        return Err(Error::Argument(format!(
+        return Err(Error::argument(format!(
             "{kind} must not be empty: {term:?}"
         )));
     }
     let invalid =
         |c: char| matches!(c, '\u{0}'..='\u{1f}' | '\u{80}'..='\u{9f}' | '\u{2028}' | '\u{2029}');
     if trimmed.contains(invalid) {
-        return Err(Error::Argument(format!(
+        return Err(Error::argument(format!(
             "{kind} contains a control character: {trimmed:?}"
         )));
     }
@@ -653,7 +676,7 @@ pub struct StyleRuleInfo {
     /// The language the rules apply to.
     pub language: String,
     /// The revision, increased by every change.
-    pub version: u64,
+    pub version: u32,
     /// The configured rules (detailed responses only).
     #[serde(default)]
     pub configured_rules: Option<ConfiguredRules>,
@@ -1196,7 +1219,7 @@ impl DocumentStatus {
 }
 
 /// Consumption against a single usage limit (characters or minutes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct UsageDetail {
     /// Amount used in the current billing period.
@@ -1216,7 +1239,7 @@ impl UsageDetail {
 
 /// Usage of one product in the current billing period, from the `products`
 /// list of `GET /v2/usage`. Every field is optional in the API.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct UsageProduct {
     /// The product, e.g. `"translate"`, `"write"`, `"speechToText"`. A plain
@@ -1237,7 +1260,7 @@ pub struct UsageProduct {
 /// count and its limit; fields the account does not have are `None`.
 /// `start_time` and `end_time` are `None` when missing or not a valid
 /// RFC 3339 time; the rest of the usage is still returned.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Usage {
     /// Account-wide characters (translate and write).
@@ -1261,7 +1284,7 @@ impl Usage {
     /// Absent details and the speech minutes are not considered.
     #[must_use]
     pub fn any_character_limit_reached(&self) -> bool {
-        [self.character, self.api_key_character]
+        [&self.character, &self.api_key_character]
             .into_iter()
             .flatten()
             .any(|d| d.limit_reached())
@@ -1448,7 +1471,7 @@ where
 
 /// The usage limits of a [`DeveloperKey`]. `None` means unlimited; `0` blocks
 /// that usage.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct DeveloperKeyUsageLimits {
     /// Characters per monthly usage period (text and document translation and
@@ -1522,7 +1545,7 @@ impl DeveloperKeyUsageLimitsUpdate {
 }
 
 /// A developer key of the organization, from the Admin API.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct DeveloperKey {
     /// The key ID, which the admin methods take to address the key.
@@ -1771,7 +1794,7 @@ impl AdminDate {
     pub(crate) fn to_wire(&self, name: &str) -> Result<String, Error> {
         match &self.0 {
             Ok(date) => Ok(date.format("%Y-%m-%d").to_string()),
-            Err(text) => Err(Error::Argument(format!(
+            Err(text) => Err(Error::argument(format!(
                 "{name} must be a date or a YYYY-MM-DD string, got {text:?}"
             ))),
         }

@@ -348,15 +348,16 @@ async fn translate_unknown_response_enum_values_are_kept() {
         .send()
         .await
         .expect("an unknown enum value must not fail the call");
-    assert_eq!(
-        out.model_type_used,
-        Some(ModelType::Other("next_gen".to_string()))
-    );
+    assert_eq!(out.model_type_used, Some(ModelType::from("next_gen")));
     assert_eq!(
         out.tag_handling_version,
-        Some(TagHandlingVersion::Other("v3".to_string()))
+        Some(TagHandlingVersion::from("v3"))
     );
-    assert_eq!(out.model_type_used.as_ref().unwrap().as_str(), "next_gen");
+    assert!(
+        matches!(&out.model_type_used, Some(ModelType::Unknown(v)) if v.as_str() == "next_gen"),
+        "{:?}",
+        out.model_type_used
+    );
 }
 
 #[tokio::test]
@@ -510,7 +511,7 @@ async fn no_request_client() -> (MockServer, DeepLClient) {
 
 fn assert_argument<T: std::fmt::Debug>(result: Result<T, deepl::Error>) {
     assert!(
-        matches!(result, Err(deepl::Error::Argument(_))),
+        matches!(result, Err(deepl::Error::Argument { .. })),
         "expected Error::Argument, got {result:?}"
     );
 }
