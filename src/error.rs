@@ -12,8 +12,9 @@ const MAX_ERROR_MESSAGE: usize = 500;
 /// [`Error::status`] returns the HTTP status where there was a response, and
 /// [`Error::should_retry`] whether repeating the call could succeed.
 ///
-/// The message of an error includes its cause, so printing it with `{}` shows
-/// everything once; the wrapped cause is in the variant's `cause` field.
+/// A variant with a cause returns it from [`std::error::Error::source`] and
+/// does not repeat it in its own message. To print the whole chain, use an
+/// error reporter (`{:#}` with `anyhow`) or walk `source()`.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -67,18 +68,21 @@ pub enum Error {
 
     /// The request got no HTTP response: DNS, connect, TLS, proxy, timeout or
     /// connection reset.
-    #[error("connection failure: {message}")]
+    #[error("{}", connection_display(message, source))]
     #[non_exhaustive]
     Connection {
-        /// What failed, including the chain of causes. Never contains the
-        /// request URL.
+        /// What failed, without the causes below it. Never contains the
+        /// request URL. With a `source`, this is the source's own message, so
+        /// the error prints only `connection failure` and leaves the rest to
+        /// the source chain.
         message: String,
         /// Whether a retry could succeed.
         should_retry: bool,
         /// The underlying HTTP client error, without the request URL; `None`
-        /// for an attempt timeout. Its concrete type is not part of the API
-        /// and can change in a minor release: do not downcast it.
-        cause: Option<Box<dyn std::error::Error + Send + Sync>>,
+        /// for an attempt timeout. Print it or walk its `source()` chain; its
+        /// concrete type can change in a minor release, so downcasting it is
+        /// not supported.
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },
 
     /// An argument is invalid; raised before any request is sent.
@@ -90,11 +94,11 @@ pub enum Error {
     },
 
     /// A local I/O failure reading an input file or writing an output file.
-    #[error("I/O error: {cause}")]
+    #[error("I/O error")]
     #[non_exhaustive]
     Io {
         /// The I/O error.
-        cause: std::io::Error,
+        source: std::io::Error,
     },
 
     /// HTTP 503 on a document download, after retries: the translation is not
@@ -110,13 +114,13 @@ pub enum Error {
     /// wrapping the cause. Carries the [`DocumentHandle`] once the
     /// document was uploaded, so the caller can poll or download again without
     /// uploading (and paying for) it again.
-    #[error("document translation failed: {cause}")]
+    #[error("document translation failed")]
     #[non_exhaustive]
     DocumentTranslation {
         /// The handle of the uploaded document, if the upload succeeded.
         handle: Option<DocumentHandle>,
         /// The cause.
-        cause: Box<Error>,
+        source: Box<Error>,
     },
 
     /// Any failure of
@@ -126,7 +130,7 @@ pub enum Error {
     /// wrapping the cause. Carries the job ID once the job was created and the
     /// last job status fetched, so the caller can resume with
     /// [`wait_until_translation_memory_job_done`](crate::DeepLClient::wait_until_translation_memory_job_done).
-    #[error("translation memory job failed: {cause}")]
+    #[error("translation memory job failed")]
     #[non_exhaustive]
     TranslationMemoryJob {
         /// The ID of the import or export job, if it was created.
@@ -134,8 +138,18 @@ pub enum Error {
         /// The last job status fetched; `None` before the first status check.
         job: Option<Box<TranslationMemoryJob>>,
         /// The cause.
-        cause: Box<Error>,
+        source: Box<Error>,
     },
+}
+
+fn connection_display(
+    message: &str,
+    source: &Option<Box<dyn std::error::Error + Send + Sync>>,
+) -> String {
+    match source {
+        Some(_) => "connection failure".to_string(),
+        None => format!("connection failure: {message}"),
+    }
 }
 
 fn api_display(status: &Option<u16>, message: &str) -> String {
@@ -152,8 +166,8 @@ impl Error {
         }
     }
 
-    pub(crate) fn io(cause: std::io::Error) -> Self {
-        Error::Io { cause }
+    pub(crate) fn io(source: std::io::Error) -> Self {
+        Error::Io { source }
     }
 
     /// The HTTP status of the failed response, if there was one.
@@ -166,8 +180,8 @@ impl Error {
             Error::QuotaExceeded { .. } => Some(456),
             Error::Api { status, .. } => *status,
             Error::DocumentNotReady { .. } => Some(503),
-            Error::DocumentTranslation { cause, .. }
-            | Error::TranslationMemoryJob { cause, .. } => cause.status(),
+            Error::DocumentTranslation { source, .. }
+            | Error::TranslationMemoryJob { source, .. } => source.status(),
             _ => None,
         }
     }
@@ -183,8 +197,8 @@ impl Error {
             Error::Api { should_retry, .. } | Error::Connection { should_retry, .. } => {
                 *should_retry
             }
-            Error::DocumentTranslation { cause, .. }
-            | Error::TranslationMemoryJob { cause, .. } => cause.should_retry(),
+            Error::DocumentTranslation { source, .. }
+            | Error::TranslationMemoryJob { source, .. } => source.should_retry(),
             _ => false,
         }
     }

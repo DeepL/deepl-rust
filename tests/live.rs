@@ -458,11 +458,7 @@ async fn live_translation_memory_flow() {
             .await;
         let job = match imported {
             Ok(job) => job,
-            Err(deepl::Error::TranslationMemoryJob {
-                job_id,
-                cause: source,
-                ..
-            }) => {
+            Err(deepl::Error::TranslationMemoryJob { job_id, source, .. }) => {
                 *job_slot.lock().unwrap() = job_id;
                 panic!("import failed: {source}");
             }

@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   translation from a stored ID and key.
 - `Language::new(code, name)` and `GlossaryLanguagePair::new(source_lang,
   target_lang)`, to build these values in tests.
-- `Error::Connection` has a `cause` field with the HTTP client error (without
-  the request URL).
+- `Error::Connection` has a `source` field with the HTTP client error (without
+  the request URL) and returns it from `std::error::Error::source()`.
 - `chrono` is re-exported as `deepl::chrono`.
 - Every result struct implements `PartialEq`, so results can be compared in
   tests with `assert_eq!`.
@@ -29,12 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** every variant of `Error` is a `#[non_exhaustive]` struct
   variant; match them with `..`. `Error::Argument(message)` is now
   `Error::Argument { message, .. }` and `Error::Io(error)` is
-  `Error::Io { cause, .. }`.
-- **Breaking:** an error's message includes its cause and
-  `std::error::Error::source()` returns `None`, so error reporters that print
-  the source chain (`anyhow`, `eyre`) no longer show the cause twice. The
-  `source` field of `Error::DocumentTranslation` and
-  `Error::TranslationMemoryJob` is renamed to `cause`.
+  `Error::Io { source, .. }`.
+- **Breaking:** an error with a cause returns it from
+  `std::error::Error::source()` and no longer repeats it in its own message,
+  so error reporters that print the source chain (`anyhow`, `eyre`) show it
+  once. `Error::DocumentTranslation` prints `document translation failed`,
+  `Error::TranslationMemoryJob` `translation memory job failed`, `Error::Io`
+  `I/O error`, and `Error::Connection` `connection failure` (its `message`
+  is the top-level failure only). Print the chain to see the cause.
 - **Breaking:** the request builders (`TranslateText`, `TranslateDocument`, ...)
   own a clone of the client and have no lifetime parameter, so
   `client.translate_text(..).send()` can be passed to `tokio::spawn`. Remove

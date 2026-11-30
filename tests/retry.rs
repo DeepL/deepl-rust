@@ -538,17 +538,16 @@ async fn a_connection_failure_keeps_its_cause_without_the_url() {
         .get_usage()
         .await
         .unwrap_err();
-    let Error::Connection {
-        cause: Some(cause), ..
-    } = &err
-    else {
-        panic!("expected Connection with a cause, got {err:?}")
-    };
-    // The message already has the chain, so source() must not repeat it.
-    assert!(std::error::Error::source(&err).is_none());
-    assert!(err.to_string().contains(&cause.to_string()), "{err}");
+    let source = std::error::Error::source(&err).expect("connection error has a source");
+    // The causes are in the chain, and no level is printed twice.
+    assert_eq!(err.to_string(), "connection failure");
+    assert!(
+        matches!(&err, Error::Connection { message, .. } if *message == source.to_string()),
+        "{err:?}"
+    );
+    assert!(source.source().is_some(), "{source:?}");
     let mut chain = String::new();
-    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(cause.as_ref());
+    let mut cause = Some(source);
     while let Some(c) = cause {
         chain.push_str(&format!("{c} | {c:?}\n"));
         cause = c.source();

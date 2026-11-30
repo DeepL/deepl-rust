@@ -3048,12 +3048,12 @@ impl ExportTranslationMemoryToFilepath {
 fn translation_memory_job_error(
     job_id: Option<String>,
     job: Option<TranslationMemoryJob>,
-    cause: Error,
+    source: Error,
 ) -> Error {
     Error::TranslationMemoryJob {
         job_id,
         job: job.map(Box::new),
-        cause: Box::new(cause),
+        source: Box::new(source),
     }
 }
 
@@ -4011,9 +4011,9 @@ impl TranslateDocument {
         if !tokio::fs::try_exists(&self.input).await.unwrap_or(true) {
             return Err(missing_input(&self.input));
         }
-        let wrap = |handle: Option<&DocumentHandle>, cause: Error| Error::DocumentTranslation {
+        let wrap = |handle: Option<&DocumentHandle>, source: Error| Error::DocumentTranslation {
             handle: handle.cloned(),
-            cause: Box::new(cause),
+            source: Box::new(source),
         };
         let (output, file) = NewOutput::create(&self.output)
             .await

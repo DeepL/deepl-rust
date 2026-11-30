@@ -348,7 +348,8 @@ fn collect_io_kinds(err: &(dyn StdError + 'static), kinds: &mut Vec<io::ErrorKin
     }
 }
 
-/// The message of a network failure: the whole source chain, without the URL.
+/// An HTTP client error with its whole source chain, for errors that have no
+/// `source()` of their own.
 pub(crate) fn chain_message(e: &reqwest::Error) -> String {
     let mut message = e.to_string();
     let mut source = StdError::source(e);
@@ -509,9 +510,9 @@ where
                 let e = e.without_url();
                 (
                     Error::Connection {
-                        message: chain_message(&e),
+                        message: e.to_string(),
                         should_retry,
-                        cause: Some(Box::new(e)),
+                        source: Some(Box::new(e)),
                     },
                     retry,
                 )
@@ -525,7 +526,7 @@ where
                             attempt_timeout.as_millis()
                         ),
                         should_retry: retry,
-                        cause: None,
+                        source: None,
                     },
                     retry,
                 )
