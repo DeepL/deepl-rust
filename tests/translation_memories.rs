@@ -1211,7 +1211,7 @@ async fn import_from_filepath_sends_the_options() {
     let Error::TranslationMemoryJob {
         job_id,
         job,
-        source,
+        cause: source,
         ..
     } = &err
     else {
@@ -1250,7 +1250,7 @@ async fn import_from_filepath_input_errors() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
             if matches!(**source, Error::Argument(_))),
         "{err:?}"
     );
@@ -1263,7 +1263,7 @@ async fn import_from_filepath_input_errors() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
             if matches!(**source, Error::Io(_))),
         "{err:?}"
     );
@@ -1355,7 +1355,7 @@ async fn export_to_filepath_checks_the_output_before_any_request() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, cause: source, .. }
             if matches!(**source, Error::Io(_))),
         "{err:?}"
     );
@@ -1368,7 +1368,7 @@ async fn export_to_filepath_checks_the_output_before_any_request() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, source, .. }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, cause: source, .. }
             if matches!(**source, Error::Argument(_))),
         "{err:?}"
     );
@@ -1403,7 +1403,7 @@ async fn export_to_filepath_wraps_a_failed_job_and_removes_the_output() {
     let Error::TranslationMemoryJob {
         job_id,
         job,
-        source,
+        cause: source,
         ..
     } = &err
     else {

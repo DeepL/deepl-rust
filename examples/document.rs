@@ -34,7 +34,7 @@ async fn main() -> Result<(), Error> {
         // downloading it again without a second upload.
         Err(Error::DocumentTranslation {
             handle: Some(handle),
-            source,
+            cause: source,
             ..
         }) => {
             eprintln!("document {} failed: {source}", handle.document_id);

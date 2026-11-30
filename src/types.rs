@@ -189,6 +189,17 @@ pub struct Language {
     pub supports_formality: Option<bool>,
 }
 
+impl Language {
+    /// A language with the given code and name; `supports_formality` is `None`.
+    pub fn new(code: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            name: name.into(),
+            supports_formality: None,
+        }
+    }
+}
+
 /// One source/target language pair supported for glossaries, from
 /// [`get_glossary_languages`](crate::DeepLClient::get_glossary_languages).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +209,16 @@ pub struct GlossaryLanguagePair {
     pub source_lang: String,
     /// The glossary's target language code, in upper case.
     pub target_lang: String,
+}
+
+impl GlossaryLanguagePair {
+    /// A pair of the given source and target language codes.
+    pub fn new(source_lang: impl Into<String>, target_lang: impl Into<String>) -> Self {
+        Self {
+            source_lang: source_lang.into(),
+            target_lang: target_lang.into(),
+        }
+    }
 }
 
 open_enum! {

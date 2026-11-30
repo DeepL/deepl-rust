@@ -511,7 +511,7 @@ where
                     Error::Connection {
                         message: chain_message(&e),
                         should_retry,
-                        source: Some(Box::new(e)),
+                        cause: Some(Box::new(e)),
                     },
                     retry,
                 )
@@ -525,7 +525,7 @@ where
                             attempt_timeout.as_millis()
                         ),
                         should_retry: retry,
-                        source: None,
+                        cause: None,
                     },
                     retry,
                 )

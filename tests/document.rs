@@ -848,12 +848,19 @@ async fn translate_document_failure_carries_the_handle_and_removes_the_output() 
         .await
         .unwrap_err();
 
-    let Error::DocumentTranslation { handle, source, .. } = &err else {
+    let Error::DocumentTranslation {
+        handle,
+        cause: source,
+        ..
+    } = &err
+    else {
         panic!("expected DocumentTranslation, got {err:?}")
     };
     let handle = handle.as_ref().expect("handle set after upload");
     assert_eq!(handle.document_id, DOC_ID);
     assert_eq!(handle.document_key, DOC_KEY);
+    assert!(std::error::Error::source(&err).is_none());
+    assert_eq!(err.to_string().matches("Unsupported file").count(), 1);
     assert!(
         matches!(source.as_ref(), Error::Api { message, .. } if message == "Unsupported file"),
         "{source:?}"
@@ -881,7 +888,7 @@ async fn translate_document_passes_the_timeout_to_the_wait() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: Some(_), source, .. }
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), cause: source, .. }
             if matches!(source.as_ref(), Error::Api { status: None, .. })),
         "{err:?}"
     );
@@ -917,7 +924,7 @@ async fn translate_document_copies_status_and_retry_from_the_cause() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: Some(_), source, .. }
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), cause: source, .. }
             if matches!(source.as_ref(), Error::DocumentNotReady { .. })),
         "{err:?}"
     );
@@ -956,7 +963,7 @@ async fn translate_document_to_an_existing_output_fails_before_any_request() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: None, source, .. }
+        matches!(&err, Error::DocumentTranslation { handle: None, cause: source, .. }
             if matches!(source.as_ref(), Error::Io(_))),
         "{err:?}"
     );
@@ -979,7 +986,7 @@ async fn translate_document_wraps_upload_argument_errors() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: None, source, .. }
+        matches!(&err, Error::DocumentTranslation { handle: None, cause: source, .. }
             if matches!(source.as_ref(), Error::Argument(_))),
         "{err:?}"
     );

@@ -10,8 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   translation from a stored ID and key.
 - `rustls-tls-native-roots` feature: `rustls` with the operating system's root
   certificates.
-- `Error::Connection` has a `source` field and returns the HTTP client error
-  (without the request URL) from `std::error::Error::source()`.
+- `Error::Connection` has a `cause` field with the HTTP client error (without
+  the request URL).
+- `Language::new(code, name)` and `GlossaryLanguagePair::new(source_lang,
+  target_lang)`, to build these values in tests.
 
 ### Changed
 - **Breaking:** the response and input structs that were not yet
@@ -25,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   releases. Build the input structs with their `new` constructors.
 - **Breaking:** the struct variants of `Error` are `#[non_exhaustive]`; match
   them with `..`.
+- **Breaking:** the `source` field of `Error::DocumentTranslation` and
+  `Error::TranslationMemoryJob` is renamed to `cause`, and
+  `std::error::Error::source()` returns `None` for them. Their message already
+  includes the cause, so error reporters that print the source chain (`anyhow`,
+  `eyre`) no longer show it twice.
 - **Breaking:** the `reqwest` dependency no longer enables `rustls-tls` by
   itself, so `default-features = false, features = ["native-tls"]` no longer
   also builds `rustls`. With default features off, enable one TLS feature.
