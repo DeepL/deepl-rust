@@ -40,10 +40,10 @@ Minimum supported Rust version (MSRV): **1.86**.
 
 TLS backend, chosen by Cargo feature:
 
-- `rustls-tls` (default): `rustls` with the bundled Mozilla root certificates.
-- `rustls-tls-native-roots`: `rustls` with the operating system's root
-  certificates, for example behind a TLS-inspecting corporate proxy.
-- `native-tls`: the platform TLS stack.
+- `rustls` (default): `rustls`, verifying certificates against the operating
+  system's trust store, so a TLS-inspecting corporate proxy trusted by the
+  system works. Building it needs a C compiler (for `aws-lc-rs`).
+- `native-tls`: the platform TLS stack (OpenSSL on Linux).
 
 To use a non-default backend, turn off the default features, for example
 `deepl-rust = { version = "2", default-features = false, features = ["native-tls"] }`.
@@ -80,7 +80,11 @@ async fn main() -> Result<(), deepl::Error> {
 client always asks for it), and `model_type_used` and `tag_handling_version`
 when the API returns them.
 
-Both methods return the same builder; chain options before `.send()`:
+Both methods return the same builder; chain options before `.send()`.
+`DeepLClient` is cheap to clone, and a builder owns a clone of it, so a pending
+call can run on another task: `tokio::spawn(client.translate_text("Hello", "DE").send())`.
+For a method without a builder (`get_usage`, `get_target_languages`, ...),
+move a clone of the client into the task.
 
 ```rust
 use deepl::{Formality, TagHandlingMode};
@@ -752,7 +756,8 @@ Developer key methods take the key as its key ID or a `DeveloperKey`.
 - `DeveloperKeyUsageLimitsUpdate` changes only the limits you set: `None` is
   unlimited, `Some(0)` blocks that usage; a limit you do not set keeps its value.
   A `DeveloperKey`'s `usage_limits` read `None` for unlimited.
-- The report dates take a `chrono::NaiveDate`, a `chrono::DateTime` or a
+- The report dates take a `chrono::NaiveDate`, a `chrono::DateTime` (`chrono`
+  is re-exported as `deepl::chrono`) or a
   `YYYY-MM-DD` string, and are sent as `YYYY-MM-DD`. A `DateTime` is sent as
   its UTC date, so local midnight in UTC+2 (`2026-10-20T00:00+02:00`) is sent
   as `2026-10-19`. Both days are included. The API reads them as UTC days and
@@ -806,8 +811,10 @@ Match on these enums with a wildcard arm (`_ => ...`): they are
 
 The structs the API returns are `#[non_exhaustive]`: read their public fields,
 but do not build them with a struct literal, since new API fields are added in
-minor releases. In your own tests, build one that implements `Deserialize`
-from the API's JSON with `serde_json`. The input structs (`CustomInstructionInput`,
+minor releases. For the same reason they implement `PartialEq` but not `Eq`.
+In your own tests, build one that implements `Deserialize` from the API's JSON
+with `serde_json`; `Deserialize` reads the API's JSON only, not a format of the
+struct's own. The input structs (`CustomInstructionInput`,
 `SpokenTermsEntries`, `MultilingualGlossaryDictionaryEntries`,
 `DeveloperKeyUsageLimitsUpdate`, `DocumentHandle`) have a `new` constructor,
 and so do `Language` and `GlossaryLanguagePair`, which do not implement

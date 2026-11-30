@@ -54,7 +54,7 @@ pub struct DeepLClient {
     http: reqwest::Client,
     /// For pre-signed storage URLs: sends only the `User-Agent`.
     storage: reqwest::Client,
-    base_url: String,
+    base_url: Arc<str>,
     sleeper: Arc<dyn Sleeper>,
     retry: RetrySettings,
 }
@@ -62,7 +62,7 @@ pub struct DeepLClient {
 impl fmt::Debug for DeepLClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DeepLClient")
-            .field("base_url", &self.base_url)
+            .field("base_url", &&*self.base_url)
             .finish_non_exhaustive()
     }
 }
@@ -97,8 +97,8 @@ impl DeepLClient {
         &self,
         text: impl Into<String>,
         target_lang: impl Into<String>,
-    ) -> TranslateText<'_, TextResult> {
-        TranslateText::new(self, vec![text.into()], target_lang.into())
+    ) -> TranslateText<TextResult> {
+        TranslateText::new(self.clone(), vec![text.into()], target_lang.into())
     }
 
     /// Translate several texts in one request. Like
@@ -115,9 +115,9 @@ impl DeepLClient {
         &self,
         texts: impl IntoIterator<Item = S>,
         target_lang: impl Into<String>,
-    ) -> TranslateText<'_, Vec<TextResult>> {
+    ) -> TranslateText<Vec<TextResult>> {
         let texts = texts.into_iter().map(Into::into).collect();
-        TranslateText::new(self, texts, target_lang.into())
+        TranslateText::new(self.clone(), texts, target_lang.into())
     }
 
     /// The source languages for text translation, from
@@ -210,9 +210,9 @@ impl DeepLClient {
     pub fn get_languages_for_resource(
         &self,
         resource: impl Into<LanguageResourceName>,
-    ) -> GetLanguagesForResource<'_> {
+    ) -> GetLanguagesForResource {
         GetLanguagesForResource {
-            client: self,
+            client: self.clone(),
             resource: resource.into(),
             include: Vec::new(),
         }
@@ -261,9 +261,9 @@ impl DeepLClient {
         &self,
         name: impl Into<String>,
         dictionaries: impl IntoIterator<Item = MultilingualGlossaryDictionaryEntries>,
-    ) -> CreateMultilingualGlossary<'_> {
+    ) -> CreateMultilingualGlossary {
         CreateMultilingualGlossary {
-            client: self,
+            client: self.clone(),
             name: name.into(),
             dictionaries: dictionaries.into_iter().collect(),
             extra: Map::new(),
@@ -282,9 +282,9 @@ impl DeepLClient {
         source_lang: impl Into<String>,
         target_lang: impl Into<String>,
         csv: impl Into<String>,
-    ) -> CreateMultilingualGlossaryFromCsv<'_> {
+    ) -> CreateMultilingualGlossaryFromCsv {
         CreateMultilingualGlossaryFromCsv {
-            client: self,
+            client: self.clone(),
             name: name.into(),
             dictionary: CsvDictionary::new(source_lang, target_lang, csv),
             extra: Map::new(),
@@ -324,9 +324,9 @@ impl DeepLClient {
     pub fn update_multilingual_glossary(
         &self,
         glossary: impl Into<MultilingualGlossaryRef>,
-    ) -> UpdateMultilingualGlossary<'_> {
+    ) -> UpdateMultilingualGlossary {
         UpdateMultilingualGlossary {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             name: None,
             dictionaries: None,
@@ -343,9 +343,9 @@ impl DeepLClient {
         &self,
         glossary: impl Into<MultilingualGlossaryRef>,
         name: impl Into<String>,
-    ) -> UpdateMultilingualGlossaryName<'_> {
+    ) -> UpdateMultilingualGlossaryName {
         UpdateMultilingualGlossaryName {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             name: name.into(),
             extra: Map::new(),
@@ -363,9 +363,9 @@ impl DeepLClient {
         &self,
         glossary: impl Into<MultilingualGlossaryRef>,
         dictionary: MultilingualGlossaryDictionaryEntries,
-    ) -> UpdateMultilingualGlossaryDictionary<'_> {
+    ) -> UpdateMultilingualGlossaryDictionary {
         UpdateMultilingualGlossaryDictionary {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             dictionary,
             extra: Map::new(),
@@ -384,9 +384,9 @@ impl DeepLClient {
         source_lang: impl Into<String>,
         target_lang: impl Into<String>,
         csv: impl Into<String>,
-    ) -> UpdateMultilingualGlossaryDictionaryFromCsv<'_> {
+    ) -> UpdateMultilingualGlossaryDictionaryFromCsv {
         UpdateMultilingualGlossaryDictionaryFromCsv {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             dictionary: CsvDictionary::new(source_lang, target_lang, csv),
             extra: Map::new(),
@@ -405,9 +405,9 @@ impl DeepLClient {
         &self,
         glossary: impl Into<MultilingualGlossaryRef>,
         dictionary: MultilingualGlossaryDictionaryEntries,
-    ) -> ReplaceMultilingualGlossaryDictionary<'_> {
+    ) -> ReplaceMultilingualGlossaryDictionary {
         ReplaceMultilingualGlossaryDictionary {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             dictionary,
             extra: Map::new(),
@@ -426,9 +426,9 @@ impl DeepLClient {
         source_lang: impl Into<String>,
         target_lang: impl Into<String>,
         csv: impl Into<String>,
-    ) -> ReplaceMultilingualGlossaryDictionaryFromCsv<'_> {
+    ) -> ReplaceMultilingualGlossaryDictionaryFromCsv {
         ReplaceMultilingualGlossaryDictionaryFromCsv {
-            client: self,
+            client: self.clone(),
             glossary: glossary.into(),
             dictionary: CsvDictionary::new(source_lang, target_lang, csv),
             extra: Map::new(),
@@ -529,8 +529,8 @@ impl DeepLClient {
     ///
     /// [`writing_style`]: RephraseText::writing_style
     /// [`tone`]: RephraseText::tone
-    pub fn rephrase_text(&self, text: impl Into<String>) -> RephraseText<'_, WriteResult> {
-        RephraseText::new(self, vec![text.into()])
+    pub fn rephrase_text(&self, text: impl Into<String>) -> RephraseText<WriteResult> {
+        RephraseText::new(self.clone(), vec![text.into()])
     }
 
     /// Rephrase several texts in one request. Like
@@ -539,8 +539,8 @@ impl DeepLClient {
     pub fn rephrase_texts<S: Into<String>>(
         &self,
         texts: impl IntoIterator<Item = S>,
-    ) -> RephraseText<'_, Vec<WriteResult>> {
-        RephraseText::new(self, texts.into_iter().map(Into::into).collect())
+    ) -> RephraseText<Vec<WriteResult>> {
+        RephraseText::new(self.clone(), texts.into_iter().map(Into::into).collect())
     }
 
     /// Correct the grammar, spelling and punctuation of `text`, optionally
@@ -557,8 +557,8 @@ impl DeepLClient {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn correct_text(&self, text: impl Into<String>) -> CorrectText<'_, WriteResult> {
-        CorrectText::new(self, vec![text.into()])
+    pub fn correct_text(&self, text: impl Into<String>) -> CorrectText<WriteResult> {
+        CorrectText::new(self.clone(), vec![text.into()])
     }
 
     /// Correct several texts in one request. Like
@@ -567,17 +567,17 @@ impl DeepLClient {
     pub fn correct_texts<S: Into<String>>(
         &self,
         texts: impl IntoIterator<Item = S>,
-    ) -> CorrectText<'_, Vec<WriteResult>> {
-        CorrectText::new(self, texts.into_iter().map(Into::into).collect())
+    ) -> CorrectText<Vec<WriteResult>> {
+        CorrectText::new(self.clone(), texts.into_iter().map(Into::into).collect())
     }
 
     /// Fetch one page of style rule lists. Chain [`GetAllStyleRules::page`],
     /// [`GetAllStyleRules::page_size`] and [`GetAllStyleRules::detailed`],
     /// then [`GetAllStyleRules::send`]. Without them the API returns page 0
     /// with 10 lists, each without configured rules and custom instructions.
-    pub fn get_all_style_rules(&self) -> GetAllStyleRules<'_> {
+    pub fn get_all_style_rules(&self) -> GetAllStyleRules {
         GetAllStyleRules {
-            client: self,
+            client: self.clone(),
             page: None,
             page_size: None,
             detailed: None,
@@ -597,9 +597,9 @@ impl DeepLClient {
         &self,
         name: impl Into<String>,
         language: impl Into<String>,
-    ) -> CreateStyleRule<'_> {
+    ) -> CreateStyleRule {
         CreateStyleRule {
-            client: self,
+            client: self.clone(),
             req: CreateStyleRuleRequest {
                 name: name.into(),
                 language: language.into(),
@@ -631,9 +631,9 @@ impl DeepLClient {
         &self,
         style_rule: impl Into<StyleRuleRef>,
         name: impl Into<String>,
-    ) -> UpdateStyleRuleName<'_> {
+    ) -> UpdateStyleRuleName {
         UpdateStyleRuleName {
-            client: self,
+            client: self.clone(),
             style_rule: style_rule.into(),
             name: name.into(),
             extra: Map::new(),
@@ -650,9 +650,9 @@ impl DeepLClient {
         &self,
         style_rule: impl Into<StyleRuleRef>,
         configured_rules: ConfiguredRules,
-    ) -> UpdateStyleRuleConfiguredRules<'_> {
+    ) -> UpdateStyleRuleConfiguredRules {
         UpdateStyleRuleConfiguredRules {
-            client: self,
+            client: self.clone(),
             style_rule: style_rule.into(),
             configured_rules,
             extra: Map::new(),
@@ -685,9 +685,9 @@ impl DeepLClient {
         style_rule: impl Into<StyleRuleRef>,
         label: impl Into<String>,
         prompt: impl Into<String>,
-    ) -> CreateStyleRuleCustomInstruction<'_> {
+    ) -> CreateStyleRuleCustomInstruction {
         CreateStyleRuleCustomInstruction {
-            client: self,
+            client: self.clone(),
             style_rule: style_rule.into(),
             body: CustomInstructionInput::new(label, prompt),
             extra: Map::new(),
@@ -721,9 +721,9 @@ impl DeepLClient {
         instruction: impl Into<CustomInstructionRef>,
         label: impl Into<String>,
         prompt: impl Into<String>,
-    ) -> UpdateStyleRuleCustomInstruction<'_> {
+    ) -> UpdateStyleRuleCustomInstruction {
         UpdateStyleRuleCustomInstruction {
-            client: self,
+            client: self.clone(),
             style_rule: style_rule.into(),
             instruction: instruction.into(),
             body: CustomInstructionInput::new(label, prompt),
@@ -748,9 +748,9 @@ impl DeepLClient {
     /// [`ListStyleProfiles::page`] and [`ListStyleProfiles::page_size`], then
     /// [`ListStyleProfiles::send`]. Without them the API returns page 0 with
     /// 10 profiles.
-    pub fn list_style_profiles(&self) -> ListStyleProfiles<'_> {
+    pub fn list_style_profiles(&self) -> ListStyleProfiles {
         ListStyleProfiles {
-            client: self,
+            client: self.clone(),
             page: None,
             page_size: None,
         }
@@ -777,9 +777,9 @@ impl DeepLClient {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn create_style_profile(&self, name: impl Into<String>) -> CreateStyleProfile<'_> {
+    pub fn create_style_profile(&self, name: impl Into<String>) -> CreateStyleProfile {
         CreateStyleProfile {
-            client: self,
+            client: self.clone(),
             body: StyleProfileBody {
                 name: Some(name.into()),
                 ..StyleProfileBody::default()
@@ -809,9 +809,9 @@ impl DeepLClient {
     pub fn update_style_profile(
         &self,
         style_profile: impl Into<StyleProfileRef>,
-    ) -> UpdateStyleProfile<'_> {
+    ) -> UpdateStyleProfile {
         UpdateStyleProfile {
-            client: self,
+            client: self.clone(),
             style_profile: style_profile.into(),
             body: StyleProfileBody::default(),
             extra: Map::new(),
@@ -860,9 +860,9 @@ impl DeepLClient {
         &self,
         name: impl Into<String>,
         term_lists: impl IntoIterator<Item = SpokenTermsEntries>,
-    ) -> CreateSpokenTerms<'_> {
+    ) -> CreateSpokenTerms {
         CreateSpokenTerms {
-            client: self,
+            client: self.clone(),
             name: name.into(),
             term_lists: term_lists.into_iter().collect(),
             extra: Map::new(),
@@ -900,9 +900,9 @@ impl DeepLClient {
     pub fn update_spoken_terms(
         &self,
         spoken_terms: impl Into<SpokenTermsRef>,
-    ) -> UpdateSpokenTerms<'_> {
+    ) -> UpdateSpokenTerms {
         UpdateSpokenTerms {
-            client: self,
+            client: self.clone(),
             spoken_terms: spoken_terms.into(),
             name: None,
             term_lists: None,
@@ -949,9 +949,9 @@ impl DeepLClient {
         &self,
         spoken_terms: impl Into<SpokenTermsRef>,
         entries: SpokenTermsEntries,
-    ) -> ReplaceSpokenTermsList<'_> {
+    ) -> ReplaceSpokenTermsList {
         ReplaceSpokenTermsList {
-            client: self,
+            client: self.clone(),
             spoken_terms: spoken_terms.into(),
             entries,
             extra: Map::new(),
@@ -977,9 +977,9 @@ impl DeepLClient {
     /// with [`ListTranslationMemories::page`] and
     /// [`ListTranslationMemories::page_size`] (the API defaults to page 0 with
     /// 10 items), then call [`ListTranslationMemories::send`].
-    pub fn list_translation_memories(&self) -> ListTranslationMemories<'_> {
+    pub fn list_translation_memories(&self) -> ListTranslationMemories {
         ListTranslationMemories {
-            client: self,
+            client: self.clone(),
             page: None,
             page_size: None,
         }
@@ -1046,9 +1046,9 @@ impl DeepLClient {
     pub fn list_translation_memory_segments(
         &self,
         translation_memory: impl Into<TranslationMemoryRef>,
-    ) -> ListTranslationMemorySegments<'_> {
+    ) -> ListTranslationMemorySegments {
         ListTranslationMemorySegments {
-            client: self,
+            client: self.clone(),
             translation_memory: translation_memory.into(),
             page_size: None,
             page_cursor: None,
@@ -1072,9 +1072,9 @@ impl DeepLClient {
         &self,
         file_name: impl Into<String>,
         content_length: u64,
-    ) -> CreateTranslationMemoryImport<'_> {
+    ) -> CreateTranslationMemoryImport {
         CreateTranslationMemoryImport {
-            client: self,
+            client: self.clone(),
             file_name: file_name.into(),
             content_length,
             content_type: None,
@@ -1144,9 +1144,9 @@ impl DeepLClient {
         &self,
         translation_memory_import: impl Into<TranslationMemoryImportRef>,
         content: impl Into<Vec<u8>>,
-    ) -> UploadTranslationMemoryFile<'_> {
+    ) -> UploadTranslationMemoryFile {
         UploadTranslationMemoryFile {
-            client: self,
+            client: self.clone(),
             upload_url: translation_memory_import.into(),
             content: content.into(),
             content_type: None,
@@ -1163,9 +1163,9 @@ impl DeepLClient {
     pub fn wait_until_translation_memory_job_done(
         &self,
         job: impl Into<TranslationMemoryJobRef>,
-    ) -> WaitUntilTranslationMemoryJobDone<'_> {
+    ) -> WaitUntilTranslationMemoryJobDone {
         WaitUntilTranslationMemoryJobDone {
-            client: self,
+            client: self.clone(),
             job: job.into(),
             timeout: None,
         }
@@ -1214,9 +1214,9 @@ impl DeepLClient {
     pub fn import_translation_memory_from_filepath(
         &self,
         input: impl AsRef<Path>,
-    ) -> ImportTranslationMemoryFromFilepath<'_> {
+    ) -> ImportTranslationMemoryFromFilepath {
         ImportTranslationMemoryFromFilepath {
-            client: self,
+            client: self.clone(),
             input: input.as_ref().to_path_buf(),
             content_type: None,
             display_name: None,
@@ -1234,9 +1234,9 @@ impl DeepLClient {
         &self,
         translation_memory: impl Into<TranslationMemoryRef>,
         output: impl AsRef<Path>,
-    ) -> ExportTranslationMemoryToFilepath<'_> {
+    ) -> ExportTranslationMemoryToFilepath {
         ExportTranslationMemoryToFilepath {
-            client: self,
+            client: self.clone(),
             translation_memory: translation_memory.into(),
             output: output.as_ref().to_path_buf(),
             timeout: None,
@@ -1350,9 +1350,9 @@ impl DeepLClient {
         input: impl AsRef<Path>,
         output: impl AsRef<Path>,
         target_lang: impl Into<String>,
-    ) -> TranslateDocument<'_> {
+    ) -> TranslateDocument {
         TranslateDocument {
-            client: self,
+            client: self.clone(),
             input: input.as_ref().to_path_buf(),
             output: output.as_ref().to_path_buf(),
             options: DocumentOptions::new(target_lang.into()),
@@ -1367,9 +1367,9 @@ impl DeepLClient {
         &self,
         input: impl AsRef<Path>,
         target_lang: impl Into<String>,
-    ) -> TranslateDocumentUpload<'_> {
+    ) -> TranslateDocumentUpload {
         TranslateDocumentUpload {
-            client: self,
+            client: self.clone(),
             input: input.as_ref().to_path_buf(),
             options: DocumentOptions::new(target_lang.into()),
         }
@@ -1395,13 +1395,13 @@ impl DeepLClient {
     /// Wait until a document translation is done, checking its status every
     /// 5 s. Chain [`timeout`](TranslateDocumentWaitUntilDone::timeout), then
     /// call [`send`](TranslateDocumentWaitUntilDone::send).
-    pub fn translate_document_wait_until_done<'a>(
-        &'a self,
-        handle: &'a DocumentHandle,
-    ) -> TranslateDocumentWaitUntilDone<'a> {
+    pub fn translate_document_wait_until_done(
+        &self,
+        handle: &DocumentHandle,
+    ) -> TranslateDocumentWaitUntilDone {
         TranslateDocumentWaitUntilDone {
-            client: self,
-            handle,
+            client: self.clone(),
+            handle: handle.clone(),
             timeout: None,
         }
     }
@@ -1744,15 +1744,15 @@ async fn write_body(
 /// [`send`](TranslateText::send). `R` is what `send` returns: one
 /// [`TextResult`] or a `Vec` of them.
 #[must_use = "a translation is only performed when you call .send().await"]
-pub struct TranslateText<'a, R> {
-    client: &'a DeepLClient,
+pub struct TranslateText<R> {
+    client: DeepLClient,
     req: TranslateRequest,
     extra: Map<String, Value>,
     output: PhantomData<R>,
 }
 
-impl<'a, R> TranslateText<'a, R> {
-    fn new(client: &'a DeepLClient, text: Vec<String>, target_lang: String) -> Self {
+impl<R> TranslateText<R> {
+    fn new(client: DeepLClient, text: Vec<String>, target_lang: String) -> Self {
         TranslateText {
             client,
             req: TranslateRequest {
@@ -1954,7 +1954,7 @@ impl<'a, R> TranslateText<'a, R> {
     }
 }
 
-impl TranslateText<'_, TextResult> {
+impl TranslateText<TextResult> {
     /// Perform the translation.
     ///
     /// Returns [`Error::Argument`], without sending a request, if the text,
@@ -1975,7 +1975,7 @@ impl TranslateText<'_, TextResult> {
     }
 }
 
-impl TranslateText<'_, Vec<TextResult>> {
+impl TranslateText<Vec<TextResult>> {
     /// Perform the translation; one [`TextResult`] per text, in input order.
     ///
     /// Returns [`Error::Argument`], without sending a request, if a text,
@@ -1992,15 +1992,15 @@ impl TranslateText<'_, Vec<TextResult>> {
 /// [`DeepLClient::rephrase_texts`]. Add options with the chainable setters,
 /// then call [`send`](RephraseText::send).
 #[must_use = "a rephrase is only performed when you call .send().await"]
-pub struct RephraseText<'a, R> {
-    client: &'a DeepLClient,
+pub struct RephraseText<R> {
+    client: DeepLClient,
     req: WriteRequest,
     extra: Map<String, Value>,
     output: PhantomData<R>,
 }
 
-impl<'a, R> RephraseText<'a, R> {
-    fn new(client: &'a DeepLClient, text: Vec<String>) -> Self {
+impl<R> RephraseText<R> {
+    fn new(client: DeepLClient, text: Vec<String>) -> Self {
         RephraseText {
             client,
             req: WriteRequest::new(text),
@@ -2041,7 +2041,7 @@ impl<'a, R> RephraseText<'a, R> {
     }
 }
 
-impl RephraseText<'_, WriteResult> {
+impl RephraseText<WriteResult> {
     /// Perform the rephrase.
     ///
     /// Returns [`Error::Argument`], without sending a request, if the text or
@@ -2055,7 +2055,7 @@ impl RephraseText<'_, WriteResult> {
     }
 }
 
-impl RephraseText<'_, Vec<WriteResult>> {
+impl RephraseText<Vec<WriteResult>> {
     /// Perform the rephrase; one [`WriteResult`] per text, in input order.
     ///
     /// Returns [`Error::Argument`], without sending a request, if a text or
@@ -2071,15 +2071,15 @@ impl RephraseText<'_, Vec<WriteResult>> {
 /// [`DeepLClient::correct_texts`]. Add options with the chainable setters,
 /// then call [`send`](CorrectText::send).
 #[must_use = "a correction is only performed when you call .send().await"]
-pub struct CorrectText<'a, R> {
-    client: &'a DeepLClient,
+pub struct CorrectText<R> {
+    client: DeepLClient,
     req: WriteRequest,
     extra: Map<String, Value>,
     output: PhantomData<R>,
 }
 
-impl<'a, R> CorrectText<'a, R> {
-    fn new(client: &'a DeepLClient, text: Vec<String>) -> Self {
+impl<R> CorrectText<R> {
+    fn new(client: DeepLClient, text: Vec<String>) -> Self {
         CorrectText {
             client,
             req: WriteRequest::new(text),
@@ -2106,7 +2106,7 @@ impl<'a, R> CorrectText<'a, R> {
     }
 }
 
-impl CorrectText<'_, WriteResult> {
+impl CorrectText<WriteResult> {
     /// Perform the correction.
     ///
     /// Returns [`Error::Argument`], without sending a request, if the text or
@@ -2120,7 +2120,7 @@ impl CorrectText<'_, WriteResult> {
     }
 }
 
-impl CorrectText<'_, Vec<WriteResult>> {
+impl CorrectText<Vec<WriteResult>> {
     /// Perform the correction; one [`WriteResult`] per text, in input order.
     ///
     /// Returns [`Error::Argument`], without sending a request, if a text or
@@ -2273,14 +2273,14 @@ fn custom_instruction_path(
 
 /// A pending request from [`DeepLClient::get_all_style_rules`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct GetAllStyleRules<'a> {
-    client: &'a DeepLClient,
+pub struct GetAllStyleRules {
+    client: DeepLClient,
     page: Option<u32>,
     page_size: Option<u32>,
     detailed: Option<bool>,
 }
 
-impl GetAllStyleRules<'_> {
+impl GetAllStyleRules {
     /// The page to return, 0-based.
     pub fn page(mut self, page: u32) -> Self {
         self.page = Some(page);
@@ -2319,13 +2319,13 @@ impl GetAllStyleRules<'_> {
 
 /// A pending request from [`DeepLClient::create_style_rule`].
 #[must_use = "a style rule list is only created when you call .send().await"]
-pub struct CreateStyleRule<'a> {
-    client: &'a DeepLClient,
+pub struct CreateStyleRule {
+    client: DeepLClient,
     req: CreateStyleRuleRequest,
     extra: Map<String, Value>,
 }
 
-impl CreateStyleRule<'_> {
+impl CreateStyleRule {
     /// The rules to enable, as category → rule → option; sent as given.
     pub fn configured_rules(mut self, rules: ConfiguredRules) -> Self {
         self.req.configured_rules = Some(rules);
@@ -2379,14 +2379,14 @@ struct CreateStyleRuleRequest {
 
 /// A pending request from [`DeepLClient::update_style_rule_name`].
 #[must_use = "a style rule list is only renamed when you call .send().await"]
-pub struct UpdateStyleRuleName<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateStyleRuleName {
+    client: DeepLClient,
     style_rule: StyleRuleRef,
     name: String,
     extra: Map<String, Value>,
 }
 
-impl UpdateStyleRuleName<'_> {
+impl UpdateStyleRuleName {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then rename the style rule list.
@@ -2404,14 +2404,14 @@ impl UpdateStyleRuleName<'_> {
 
 /// A pending request from [`DeepLClient::update_style_rule_configured_rules`].
 #[must_use = "the rules are only replaced when you call .send().await"]
-pub struct UpdateStyleRuleConfiguredRules<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateStyleRuleConfiguredRules {
+    client: DeepLClient,
     style_rule: StyleRuleRef,
     configured_rules: ConfiguredRules,
     extra: Map<String, Value>,
 }
 
-impl UpdateStyleRuleConfiguredRules<'_> {
+impl UpdateStyleRuleConfiguredRules {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then replace the configured rules.
@@ -2440,13 +2440,13 @@ fn style_profile_path(style_profile: &StyleProfileRef) -> Result<String, Error> 
 
 /// A pending request from [`DeepLClient::list_style_profiles`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct ListStyleProfiles<'a> {
-    client: &'a DeepLClient,
+pub struct ListStyleProfiles {
+    client: DeepLClient,
     page: Option<u32>,
     page_size: Option<u32>,
 }
 
-impl ListStyleProfiles<'_> {
+impl ListStyleProfiles {
     /// The page to return, 0-based.
     pub fn page(mut self, page: u32) -> Self {
         self.page = Some(page);
@@ -2557,13 +2557,13 @@ macro_rules! style_profile_setters {
 
 /// A pending request from [`DeepLClient::create_style_profile`].
 #[must_use = "a style profile is only created when you call .send().await"]
-pub struct CreateStyleProfile<'a> {
-    client: &'a DeepLClient,
+pub struct CreateStyleProfile {
+    client: DeepLClient,
     body: StyleProfileBody,
     extra: Map<String, Value>,
 }
 
-impl CreateStyleProfile<'_> {
+impl CreateStyleProfile {
     style_profile_setters!("");
 
     /// Create the style profile.
@@ -2582,14 +2582,14 @@ impl CreateStyleProfile<'_> {
 
 /// A pending request from [`DeepLClient::update_style_profile`].
 #[must_use = "a style profile is only updated when you call .send().await"]
-pub struct UpdateStyleProfile<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateStyleProfile {
+    client: DeepLClient,
     style_profile: StyleProfileRef,
     body: StyleProfileBody,
     extra: Map<String, Value>,
 }
 
-impl UpdateStyleProfile<'_> {
+impl UpdateStyleProfile {
     /// The new name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.body.name = Some(name.into());
@@ -2646,13 +2646,13 @@ fn download_url(job: &TranslationMemoryJob) -> Result<&str, Error> {
 
 /// A pending request from [`DeepLClient::list_translation_memories`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct ListTranslationMemories<'a> {
-    client: &'a DeepLClient,
+pub struct ListTranslationMemories {
+    client: DeepLClient,
     page: Option<u32>,
     page_size: Option<u32>,
 }
 
-impl ListTranslationMemories<'_> {
+impl ListTranslationMemories {
     /// The page to return, 0-based.
     pub fn page(mut self, page: u32) -> Self {
         self.page = Some(page);
@@ -2686,8 +2686,8 @@ impl ListTranslationMemories<'_> {
 
 /// A pending request from [`DeepLClient::list_translation_memory_segments`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct ListTranslationMemorySegments<'a> {
-    client: &'a DeepLClient,
+pub struct ListTranslationMemorySegments {
+    client: DeepLClient,
     translation_memory: TranslationMemoryRef,
     page_size: Option<u32>,
     page_cursor: Option<String>,
@@ -2695,7 +2695,7 @@ pub struct ListTranslationMemorySegments<'a> {
     filter_case_sensitive: Option<bool>,
 }
 
-impl ListTranslationMemorySegments<'_> {
+impl ListTranslationMemorySegments {
     /// The number of segments per page (1–100; the API defaults to 50).
     pub fn page_size(mut self, page_size: u32) -> Self {
         self.page_size = Some(page_size);
@@ -2763,8 +2763,8 @@ struct TranslationMemoryImportParameters<'a> {
 
 /// A pending request from [`DeepLClient::create_translation_memory_import`].
 #[must_use = "an import job is only created when you call .send().await"]
-pub struct CreateTranslationMemoryImport<'a> {
-    client: &'a DeepLClient,
+pub struct CreateTranslationMemoryImport {
+    client: DeepLClient,
     file_name: String,
     content_length: u64,
     content_type: Option<String>,
@@ -2772,7 +2772,7 @@ pub struct CreateTranslationMemoryImport<'a> {
     extra: Map<String, Value>,
 }
 
-impl CreateTranslationMemoryImport<'_> {
+impl CreateTranslationMemoryImport {
     /// The content type of the file. Not sent unless set; the API defaults to
     /// `application/xml`, which is right for TMX.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
@@ -2826,14 +2826,14 @@ const TMX_CONTENT_TYPE: &str = "application/xml";
 
 /// A pending upload from [`DeepLClient::upload_translation_memory_file`].
 #[must_use = "nothing is uploaded until you call .send().await"]
-pub struct UploadTranslationMemoryFile<'a> {
-    client: &'a DeepLClient,
+pub struct UploadTranslationMemoryFile {
+    client: DeepLClient,
     upload_url: TranslationMemoryImportRef,
     content: Vec<u8>,
     content_type: Option<String>,
 }
 
-impl UploadTranslationMemoryFile<'_> {
+impl UploadTranslationMemoryFile {
     /// The content type of the file; it must match the one declared when the
     /// import job was created. Default: `application/xml`.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
@@ -2857,13 +2857,13 @@ impl UploadTranslationMemoryFile<'_> {
 
 /// A pending wait from [`DeepLClient::wait_until_translation_memory_job_done`].
 #[must_use = "nothing is waited for until you call .send().await"]
-pub struct WaitUntilTranslationMemoryJobDone<'a> {
-    client: &'a DeepLClient,
+pub struct WaitUntilTranslationMemoryJobDone {
+    client: DeepLClient,
     job: TranslationMemoryJobRef,
     timeout: Option<Duration>,
 }
 
-impl WaitUntilTranslationMemoryJobDone<'_> {
+impl WaitUntilTranslationMemoryJobDone {
     /// Limit the wait. Default: no limit. Zero checks the status once.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
@@ -2892,8 +2892,8 @@ impl WaitUntilTranslationMemoryJobDone<'_> {
 /// the chainable setters, then call
 /// [`send`](ImportTranslationMemoryFromFilepath::send).
 #[must_use = "nothing is imported until you call .send().await"]
-pub struct ImportTranslationMemoryFromFilepath<'a> {
-    client: &'a DeepLClient,
+pub struct ImportTranslationMemoryFromFilepath {
+    client: DeepLClient,
     input: PathBuf,
     content_type: Option<String>,
     display_name: Option<String>,
@@ -2901,7 +2901,7 @@ pub struct ImportTranslationMemoryFromFilepath<'a> {
     extra: Map<String, Value>,
 }
 
-impl ImportTranslationMemoryFromFilepath<'_> {
+impl ImportTranslationMemoryFromFilepath {
     /// The content type of the file. Default: `application/xml`, which is
     /// right for TMX; sent to the import request only when set.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
@@ -2954,7 +2954,7 @@ impl ImportTranslationMemoryFromFilepath<'_> {
         let mut last = None;
         let result = async {
             let create = CreateTranslationMemoryImport {
-                client: self.client,
+                client: self.client.clone(),
                 file_name,
                 content_length: content.len() as u64,
                 content_type: self.content_type.clone(),
@@ -2985,14 +2985,14 @@ impl ImportTranslationMemoryFromFilepath<'_> {
 /// [`timeout`](Self::timeout), then call
 /// [`send`](ExportTranslationMemoryToFilepath::send).
 #[must_use = "nothing is exported until you call .send().await"]
-pub struct ExportTranslationMemoryToFilepath<'a> {
-    client: &'a DeepLClient,
+pub struct ExportTranslationMemoryToFilepath {
+    client: DeepLClient,
     translation_memory: TranslationMemoryRef,
     output: PathBuf,
     timeout: Option<Duration>,
 }
 
-impl ExportTranslationMemoryToFilepath<'_> {
+impl ExportTranslationMemoryToFilepath {
     /// Limit the wait for the export job. Default: no limit. Zero checks the
     /// status once.
     pub fn timeout(mut self, timeout: Duration) -> Self {
@@ -3116,14 +3116,14 @@ struct SpokenTermsBody<'a> {
 
 /// A pending request from [`DeepLClient::create_spoken_terms`].
 #[must_use = "a spoken terms collection is only created when you call .send().await"]
-pub struct CreateSpokenTerms<'a> {
-    client: &'a DeepLClient,
+pub struct CreateSpokenTerms {
+    client: DeepLClient,
     name: String,
     term_lists: Vec<SpokenTermsEntries>,
     extra: Map<String, Value>,
 }
 
-impl CreateSpokenTerms<'_> {
+impl CreateSpokenTerms {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then create the collection.
@@ -3146,15 +3146,15 @@ impl CreateSpokenTerms<'_> {
 
 /// A pending request from [`DeepLClient::update_spoken_terms`].
 #[must_use = "a spoken terms collection is only updated when you call .send().await"]
-pub struct UpdateSpokenTerms<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateSpokenTerms {
+    client: DeepLClient,
     spoken_terms: SpokenTermsRef,
     name: Option<String>,
     term_lists: Option<Vec<SpokenTermsEntries>>,
     extra: Map<String, Value>,
 }
 
-impl UpdateSpokenTerms<'_> {
+impl UpdateSpokenTerms {
     /// The new collection name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -3188,14 +3188,14 @@ impl UpdateSpokenTerms<'_> {
 
 /// A pending request from [`DeepLClient::replace_spoken_terms_list`].
 #[must_use = "a term list is only replaced when you call .send().await"]
-pub struct ReplaceSpokenTermsList<'a> {
-    client: &'a DeepLClient,
+pub struct ReplaceSpokenTermsList {
+    client: DeepLClient,
     spoken_terms: SpokenTermsRef,
     entries: SpokenTermsEntries,
     extra: Map<String, Value>,
 }
 
-impl ReplaceSpokenTermsList<'_> {
+impl ReplaceSpokenTermsList {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then replace the term list.
@@ -3210,14 +3210,14 @@ impl ReplaceSpokenTermsList<'_> {
 
 /// A pending request from [`DeepLClient::create_style_rule_custom_instruction`].
 #[must_use = "a custom instruction is only created when you call .send().await"]
-pub struct CreateStyleRuleCustomInstruction<'a> {
-    client: &'a DeepLClient,
+pub struct CreateStyleRuleCustomInstruction {
+    client: DeepLClient,
     style_rule: StyleRuleRef,
     body: CustomInstructionInput,
     extra: Map<String, Value>,
 }
 
-impl CreateStyleRuleCustomInstruction<'_> {
+impl CreateStyleRuleCustomInstruction {
     /// Scope the instruction to one source language.
     pub fn source_language(mut self, lang: impl Into<String>) -> Self {
         self.body.source_language = Some(lang.into());
@@ -3244,15 +3244,15 @@ impl CreateStyleRuleCustomInstruction<'_> {
 
 /// A pending request from [`DeepLClient::update_style_rule_custom_instruction`].
 #[must_use = "a custom instruction is only updated when you call .send().await"]
-pub struct UpdateStyleRuleCustomInstruction<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateStyleRuleCustomInstruction {
+    client: DeepLClient,
     style_rule: StyleRuleRef,
     instruction: CustomInstructionRef,
     body: CustomInstructionInput,
     extra: Map<String, Value>,
 }
 
-impl UpdateStyleRuleCustomInstruction<'_> {
+impl UpdateStyleRuleCustomInstruction {
     /// Scope the instruction to one source language.
     pub fn source_language(mut self, lang: impl Into<String>) -> Self {
         self.body.source_language = Some(lang.into());
@@ -3501,14 +3501,14 @@ impl DeepLClient {
 
 /// A pending request from [`DeepLClient::create_multilingual_glossary`].
 #[must_use = "a glossary is only created when you call .send().await"]
-pub struct CreateMultilingualGlossary<'a> {
-    client: &'a DeepLClient,
+pub struct CreateMultilingualGlossary {
+    client: DeepLClient,
     name: String,
     dictionaries: Vec<MultilingualGlossaryDictionaryEntries>,
     extra: Map<String, Value>,
 }
 
-impl CreateMultilingualGlossary<'_> {
+impl CreateMultilingualGlossary {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then create the glossary.
@@ -3530,14 +3530,14 @@ impl CreateMultilingualGlossary<'_> {
 
 /// A pending request from [`DeepLClient::create_multilingual_glossary_from_csv`].
 #[must_use = "a glossary is only created when you call .send().await"]
-pub struct CreateMultilingualGlossaryFromCsv<'a> {
-    client: &'a DeepLClient,
+pub struct CreateMultilingualGlossaryFromCsv {
+    client: DeepLClient,
     name: String,
     dictionary: CsvDictionary,
     extra: Map<String, Value>,
 }
 
-impl CreateMultilingualGlossaryFromCsv<'_> {
+impl CreateMultilingualGlossaryFromCsv {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then create the glossary.
@@ -3549,15 +3549,15 @@ impl CreateMultilingualGlossaryFromCsv<'_> {
 
 /// A pending request from [`DeepLClient::update_multilingual_glossary`].
 #[must_use = "a glossary is only updated when you call .send().await"]
-pub struct UpdateMultilingualGlossary<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateMultilingualGlossary {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     name: Option<String>,
     dictionaries: Option<Vec<MultilingualGlossaryDictionaryEntries>>,
     extra: Map<String, Value>,
 }
 
-impl UpdateMultilingualGlossary<'_> {
+impl UpdateMultilingualGlossary {
     /// The new glossary name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
@@ -3598,13 +3598,13 @@ impl UpdateMultilingualGlossary<'_> {
 
 /// A pending request from [`DeepLClient::get_languages_for_resource`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct GetLanguagesForResource<'a> {
-    client: &'a DeepLClient,
+pub struct GetLanguagesForResource {
+    client: DeepLClient,
     resource: LanguageResourceName,
     include: Vec<LanguageInclude>,
 }
 
-impl GetLanguagesForResource<'_> {
+impl GetLanguagesForResource {
     /// Languages and features to include in addition to stable ones, sent as
     /// one `include` query parameter each.
     pub fn include<I: Into<LanguageInclude>>(
@@ -3631,14 +3631,14 @@ impl GetLanguagesForResource<'_> {
 
 /// A pending request from [`DeepLClient::update_multilingual_glossary_name`].
 #[must_use = "a glossary is only renamed when you call .send().await"]
-pub struct UpdateMultilingualGlossaryName<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateMultilingualGlossaryName {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     name: String,
     extra: Map<String, Value>,
 }
 
-impl UpdateMultilingualGlossaryName<'_> {
+impl UpdateMultilingualGlossaryName {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then rename the glossary.
@@ -3658,14 +3658,14 @@ impl UpdateMultilingualGlossaryName<'_> {
 /// A pending request from
 /// [`DeepLClient::update_multilingual_glossary_dictionary`].
 #[must_use = "a glossary is only updated when you call .send().await"]
-pub struct UpdateMultilingualGlossaryDictionary<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateMultilingualGlossaryDictionary {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     dictionary: MultilingualGlossaryDictionaryEntries,
     extra: Map<String, Value>,
 }
 
-impl UpdateMultilingualGlossaryDictionary<'_> {
+impl UpdateMultilingualGlossaryDictionary {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then merge the entries into the dictionary.
@@ -3682,14 +3682,14 @@ impl UpdateMultilingualGlossaryDictionary<'_> {
 /// A pending request from
 /// [`DeepLClient::update_multilingual_glossary_dictionary_from_csv`].
 #[must_use = "a glossary is only updated when you call .send().await"]
-pub struct UpdateMultilingualGlossaryDictionaryFromCsv<'a> {
-    client: &'a DeepLClient,
+pub struct UpdateMultilingualGlossaryDictionaryFromCsv {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     dictionary: CsvDictionary,
     extra: Map<String, Value>,
 }
 
-impl UpdateMultilingualGlossaryDictionaryFromCsv<'_> {
+impl UpdateMultilingualGlossaryDictionaryFromCsv {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then merge the entries into the dictionary.
@@ -3706,14 +3706,14 @@ impl UpdateMultilingualGlossaryDictionaryFromCsv<'_> {
 /// A pending request from
 /// [`DeepLClient::replace_multilingual_glossary_dictionary`].
 #[must_use = "a dictionary is only replaced when you call .send().await"]
-pub struct ReplaceMultilingualGlossaryDictionary<'a> {
-    client: &'a DeepLClient,
+pub struct ReplaceMultilingualGlossaryDictionary {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     dictionary: MultilingualGlossaryDictionaryEntries,
     extra: Map<String, Value>,
 }
 
-impl ReplaceMultilingualGlossaryDictionary<'_> {
+impl ReplaceMultilingualGlossaryDictionary {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then replace the dictionary.
@@ -3729,14 +3729,14 @@ impl ReplaceMultilingualGlossaryDictionary<'_> {
 /// A pending request from
 /// [`DeepLClient::replace_multilingual_glossary_dictionary_from_csv`].
 #[must_use = "a dictionary is only replaced when you call .send().await"]
-pub struct ReplaceMultilingualGlossaryDictionaryFromCsv<'a> {
-    client: &'a DeepLClient,
+pub struct ReplaceMultilingualGlossaryDictionaryFromCsv {
+    client: DeepLClient,
     glossary: MultilingualGlossaryRef,
     dictionary: CsvDictionary,
     extra: Map<String, Value>,
 }
 
-impl ReplaceMultilingualGlossaryDictionaryFromCsv<'_> {
+impl ReplaceMultilingualGlossaryDictionaryFromCsv {
     extra_body_parameters_setter!();
 
     /// Check the arguments, then replace the dictionary.
@@ -3977,15 +3977,15 @@ macro_rules! document_option_setters {
 /// upload, wait until done, download. Add options with the chainable setters,
 /// then call [`send`](TranslateDocument::send).
 #[must_use = "a document is only translated when you call .send().await"]
-pub struct TranslateDocument<'a> {
-    client: &'a DeepLClient,
+pub struct TranslateDocument {
+    client: DeepLClient,
     input: PathBuf,
     output: PathBuf,
     options: DocumentOptions,
     timeout: Option<Duration>,
 }
 
-impl TranslateDocument<'_> {
+impl TranslateDocument {
     document_option_setters!();
 
     /// Limit the wait between upload and download. Default: no limit. Zero
@@ -4047,13 +4047,13 @@ impl TranslateDocument<'_> {
 /// Add options with the chainable setters, then call
 /// [`send`](TranslateDocumentUpload::send).
 #[must_use = "a document is only uploaded when you call .send().await"]
-pub struct TranslateDocumentUpload<'a> {
-    client: &'a DeepLClient,
+pub struct TranslateDocumentUpload {
+    client: DeepLClient,
     input: PathBuf,
     options: DocumentOptions,
 }
 
-impl TranslateDocumentUpload<'_> {
+impl TranslateDocumentUpload {
     document_option_setters!();
 
     /// Upload the document and return its [`DocumentHandle`].
@@ -4076,13 +4076,13 @@ impl TranslateDocumentUpload<'_> {
 
 /// A pending wait from [`DeepLClient::translate_document_wait_until_done`].
 #[must_use = "nothing is waited for until you call .send().await"]
-pub struct TranslateDocumentWaitUntilDone<'a> {
-    client: &'a DeepLClient,
-    handle: &'a DocumentHandle,
+pub struct TranslateDocumentWaitUntilDone {
+    client: DeepLClient,
+    handle: DocumentHandle,
     timeout: Option<Duration>,
 }
 
-impl TranslateDocumentWaitUntilDone<'_> {
+impl TranslateDocumentWaitUntilDone {
     /// Limit the wait. Default: no limit. Zero checks the status once.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
@@ -4098,7 +4098,7 @@ impl TranslateDocumentWaitUntilDone<'_> {
     /// is cut so the call never runs past the timeout.
     pub async fn send(self) -> Result<DocumentStatus, Error> {
         self.client
-            .wait_until_document_done(self.handle, self.timeout)
+            .wait_until_document_done(&self.handle, self.timeout)
             .await
     }
 }
@@ -4313,7 +4313,7 @@ impl DeepLClientBuilder {
         Ok(DeepLClient {
             http,
             storage,
-            base_url,
+            base_url: base_url.into(),
             sleeper: self.sleeper.unwrap_or_else(|| Arc::new(TokioSleeper)),
             retry: RetrySettings {
                 max_retries: self.max_retries,
@@ -4339,11 +4339,7 @@ impl DeepLClientBuilder {
             http = http.proxy(reqwest::Proxy::all(url.as_str()).map_err(|_| invalid())?);
         }
         // reqwest has this method only when a TLS backend is compiled in.
-        #[cfg(any(
-            feature = "rustls-tls",
-            feature = "rustls-tls-native-roots",
-            feature = "native-tls"
-        ))]
+        #[cfg(any(feature = "rustls", feature = "native-tls"))]
         if self.accept_invalid_certs {
             http = http.danger_accept_invalid_certs(true);
         }

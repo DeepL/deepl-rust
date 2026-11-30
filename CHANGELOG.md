@@ -8,12 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `DocumentHandle::new(document_id, document_key)` to resume a document
   translation from a stored ID and key.
-- `rustls-tls-native-roots` feature: `rustls` with the operating system's root
-  certificates.
-- `Error::Connection` has a `cause` field with the HTTP client error (without
-  the request URL).
 - `Language::new(code, name)` and `GlossaryLanguagePair::new(source_lang,
   target_lang)`, to build these values in tests.
+- `Error::Connection` has a `cause` field with the HTTP client error (without
+  the request URL).
+- `chrono` is re-exported as `deepl::chrono`.
 
 ### Changed
 - **Breaking:** the response and input structs that were not yet
@@ -25,16 +24,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SpokenTermsEntries`, `DocumentHandle`, `DocumentStatus` and
   `DeveloperKeyUsageLimitsUpdate`. New API fields can then be added in minor
   releases. Build the input structs with their `new` constructors.
-- **Breaking:** the struct variants of `Error` are `#[non_exhaustive]`; match
-  them with `..`.
-- **Breaking:** the `source` field of `Error::DocumentTranslation` and
-  `Error::TranslationMemoryJob` is renamed to `cause`, and
-  `std::error::Error::source()` returns `None` for them. Their message already
-  includes the cause, so error reporters that print the source chain (`anyhow`,
-  `eyre`) no longer show it twice.
-- **Breaking:** the `reqwest` dependency no longer enables `rustls-tls` by
-  itself, so `default-features = false, features = ["native-tls"]` no longer
-  also builds `rustls`. With default features off, enable one TLS feature.
+- **Breaking:** every variant of `Error` is a `#[non_exhaustive]` struct
+  variant; match them with `..`. `Error::Argument(message)` is now
+  `Error::Argument { message, .. }` and `Error::Io(error)` is
+  `Error::Io { cause, .. }`.
+- **Breaking:** an error's message includes its cause and
+  `std::error::Error::source()` returns `None`, so error reporters that print
+  the source chain (`anyhow`, `eyre`) no longer show the cause twice. The
+  `source` field of `Error::DocumentTranslation` and
+  `Error::TranslationMemoryJob` is renamed to `cause`.
+- **Breaking:** the request builders (`TranslateText`, `TranslateDocument`, ...)
+  own a clone of the client and have no lifetime parameter, so
+  `client.translate_text(..).send()` can be passed to `tokio::spawn`. Remove
+  the `'_` from builder types you name: `TranslateText<'_, TextResult>` is now
+  `TranslateText<TextResult>`.
+- **Breaking:** the open enums' variant for a value this crate does not know is
+  `Unknown(UnknownValue)` instead of `Other(String)`. It cannot be built or
+  matched by its text, so adding a variant in a minor release cannot change
+  which match arm runs. Build one with `From<&str>`, read it with `as_str()`.
+- **Breaking:** the response structs no longer implement `Eq`, and
+  `UsageDetail` no longer implements `Copy`, so fields of any type can be added
+  later. `PartialEq` and `Clone` stay.
+- **Breaking:** `StyleRuleInfo::version` is a `u32` (was `u64`).
+- **Breaking:** the TLS features are `rustls` (default) and `native-tls`;
+  `rustls-tls` is renamed to `rustls`. `rustls` now verifies certificates
+  against the operating system's trust store instead of bundled Mozilla roots,
+  and building it needs a C compiler. The TLS backend is only built when its
+  feature is on: `default-features = false, features = ["native-tls"]` no
+  longer also builds `rustls`, and with no TLS feature `https` requests fail.
+- The HTTP client is `reqwest` 0.13 (was 0.12).
+
+### Removed
+- **Breaking:** `impl From<std::io::Error> for Error`.
 
 ### Fixed
 - `translate_document_get_status`, `translate_document_wait_until_done` and

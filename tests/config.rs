@@ -272,3 +272,40 @@ async fn caller_headers_do_not_replace_content_length_host_or_transfer_encoding(
     assert_eq!(get("host"), [host]);
     assert!(get("transfer-encoding").is_empty());
 }
+
+/// Request builders own a clone of the client, so a pending call can be moved
+/// to another task.
+#[tokio::test]
+async fn a_pending_request_can_be_spawned() {
+    fn spawnable<F: std::future::Future + Send + 'static>(future: F) -> F {
+        future
+    }
+    let server = usage_server().await;
+    let admin = deepl::DeepLAdminClient::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
+    let client = DeepLClient::builder("k")
+        .server_url(server.uri())
+        .build()
+        .unwrap();
+    let handle = deepl::DocumentHandle::new("id", "key");
+
+    drop(spawnable(client.translate_text("Hello", "DE").send()));
+    drop(spawnable(client.rephrase_texts(["a"]).send()));
+    drop(spawnable(
+        client.translate_document_wait_until_done(&handle).send(),
+    ));
+    drop(spawnable(
+        client.translate_document("in.txt", "out.txt", "DE").send(),
+    ));
+    drop(spawnable(client.list_translation_memories().send()));
+    drop(spawnable(admin.create_developer_key().send()));
+    drop(handle);
+    drop(admin);
+
+    let pending = client.get_languages_for_resource("glossary");
+    drop(client);
+    let err = tokio::spawn(pending.send()).await.unwrap().unwrap_err();
+    assert!(matches!(err, Error::NotFound { .. }), "{err:?}");
+}

@@ -63,9 +63,9 @@ impl DeepLAdminClient {
     /// with [`CreateDeveloperKey::send`]. Without a label the API names the
     /// key "DeepL API Key". The request is retried only when it was not sent,
     /// so a retry never creates a second key.
-    pub fn create_developer_key(&self) -> CreateDeveloperKey<'_> {
+    pub fn create_developer_key(&self) -> CreateDeveloperKey {
         CreateDeveloperKey {
-            client: self,
+            client: self.clone(),
             body: CreateDeveloperKeyBody::default(),
             extra: Map::new(),
         }
@@ -85,9 +85,9 @@ impl DeepLAdminClient {
     pub fn deactivate_developer_key(
         &self,
         key: impl Into<DeveloperKeyRef>,
-    ) -> DeactivateDeveloperKey<'_> {
+    ) -> DeactivateDeveloperKey {
         DeactivateDeveloperKey {
-            client: self,
+            client: self.clone(),
             key: key.into(),
             extra: Map::new(),
         }
@@ -102,9 +102,9 @@ impl DeepLAdminClient {
         &self,
         key: impl Into<DeveloperKeyRef>,
         label: impl Into<String>,
-    ) -> RenameDeveloperKey<'_> {
+    ) -> RenameDeveloperKey {
         RenameDeveloperKey {
-            client: self,
+            client: self.clone(),
             key: key.into(),
             label: label.into(),
             extra: Map::new(),
@@ -133,9 +133,9 @@ impl DeepLAdminClient {
         &self,
         key: impl Into<DeveloperKeyRef>,
         limits: DeveloperKeyUsageLimitsUpdate,
-    ) -> SetDeveloperKeyUsageLimits<'_> {
+    ) -> SetDeveloperKeyUsageLimits {
         SetDeveloperKeyUsageLimits {
-            client: self,
+            client: self.clone(),
             key: key.into(),
             limits,
             extra: Map::new(),
@@ -172,9 +172,9 @@ impl DeepLAdminClient {
         &self,
         start_date: impl Into<AdminDate>,
         end_date: impl Into<AdminDate>,
-    ) -> GetUsageAnalytics<'_> {
+    ) -> GetUsageAnalytics {
         GetUsageAnalytics {
-            client: self,
+            client: self.clone(),
             dates: DateRange::new(start_date, end_date),
             group_by: None,
         }
@@ -192,9 +192,9 @@ impl DeepLAdminClient {
         &self,
         start_date: impl Into<AdminDate>,
         end_date: impl Into<AdminDate>,
-    ) -> GetCustomTagUsageAnalytics<'_> {
+    ) -> GetCustomTagUsageAnalytics {
         GetCustomTagUsageAnalytics {
-            client: self,
+            client: self.clone(),
             dates: DateRange::new(start_date, end_date),
             aggregate_by: None,
             page: None,
@@ -215,9 +215,9 @@ impl DeepLAdminClient {
         &self,
         start_date: impl Into<AdminDate>,
         end_date: impl Into<AdminDate>,
-    ) -> GetLanguagePairUsageAnalytics<'_> {
+    ) -> GetLanguagePairUsageAnalytics {
         GetLanguagePairUsageAnalytics {
-            client: self,
+            client: self.clone(),
             dates: DateRange::new(start_date, end_date),
             group_by: None,
             aggregate_by: None,
@@ -287,13 +287,13 @@ async fn get_report<T: serde::de::DeserializeOwned>(
 
 /// A pending request from [`DeepLAdminClient::get_usage_analytics`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct GetUsageAnalytics<'a> {
-    client: &'a DeepLAdminClient,
+pub struct GetUsageAnalytics {
+    client: DeepLAdminClient,
     dates: DateRange,
     group_by: Option<AdminUsageGroupBy>,
 }
 
-impl GetUsageAnalytics<'_> {
+impl GetUsageAnalytics {
     /// Split the usage per key or per key and day; a member or any string.
     pub fn group_by(mut self, group_by: impl Into<AdminUsageGroupBy>) -> Self {
         self.group_by = Some(group_by.into());
@@ -304,7 +304,7 @@ impl GetUsageAnalytics<'_> {
     pub async fn send(self) -> Result<AdminUsageReport, Error> {
         let group_by = self.group_by.map(|g| g.as_str().to_string());
         let wire: AdminUsageReportWire = get_report(
-            self.client,
+            &self.client,
             "/v2/admin/analytics",
             &self.dates,
             &[("group_by", group_by)],
@@ -316,14 +316,14 @@ impl GetUsageAnalytics<'_> {
 
 /// A pending request from [`DeepLAdminClient::get_custom_tag_usage_analytics`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct GetCustomTagUsageAnalytics<'a> {
-    client: &'a DeepLAdminClient,
+pub struct GetCustomTagUsageAnalytics {
+    client: DeepLAdminClient,
     dates: DateRange,
     aggregate_by: Option<CustomTagUsageAggregateBy>,
     page: Option<u32>,
 }
 
-impl GetCustomTagUsageAnalytics<'_> {
+impl GetCustomTagUsageAnalytics {
     /// Aggregate over the whole range or per day; a member or any string.
     pub fn aggregate_by(mut self, aggregate_by: impl Into<CustomTagUsageAggregateBy>) -> Self {
         self.aggregate_by = Some(aggregate_by.into());
@@ -339,7 +339,7 @@ impl GetCustomTagUsageAnalytics<'_> {
     /// Check the dates, then fetch the page.
     pub async fn send(self) -> Result<CustomTagUsageReport, Error> {
         let wire: CustomTagUsageReportWire = get_report(
-            self.client,
+            &self.client,
             "/v2/admin/analytics/custom-tags",
             &self.dates,
             &[
@@ -355,15 +355,15 @@ impl GetCustomTagUsageAnalytics<'_> {
 /// A pending request from
 /// [`DeepLAdminClient::get_language_pair_usage_analytics`].
 #[must_use = "nothing is sent until you call .send().await"]
-pub struct GetLanguagePairUsageAnalytics<'a> {
-    client: &'a DeepLAdminClient,
+pub struct GetLanguagePairUsageAnalytics {
+    client: DeepLAdminClient,
     dates: DateRange,
     group_by: Option<LanguagePairUsageGroupBy>,
     aggregate_by: Option<CustomTagUsageAggregateBy>,
     page: Option<u32>,
 }
 
-impl GetLanguagePairUsageAnalytics<'_> {
+impl GetLanguagePairUsageAnalytics {
     /// Split the usage per key; a member or any string.
     pub fn group_by(mut self, group_by: impl Into<LanguagePairUsageGroupBy>) -> Self {
         self.group_by = Some(group_by.into());
@@ -385,7 +385,7 @@ impl GetLanguagePairUsageAnalytics<'_> {
     /// Check the dates, then fetch the page.
     pub async fn send(self) -> Result<LanguagePairUsageReport, Error> {
         let wire: LanguagePairUsageReportWire = get_report(
-            self.client,
+            &self.client,
             "/v2/admin/analytics/language-pairs",
             &self.dates,
             &[
@@ -407,13 +407,13 @@ struct CreateDeveloperKeyBody {
 
 /// A pending request from [`DeepLAdminClient::create_developer_key`].
 #[must_use = "a developer key is only created when you call .send().await"]
-pub struct CreateDeveloperKey<'a> {
-    client: &'a DeepLAdminClient,
+pub struct CreateDeveloperKey {
+    client: DeepLAdminClient,
     body: CreateDeveloperKeyBody,
     extra: Map<String, Value>,
 }
 
-impl CreateDeveloperKey<'_> {
+impl CreateDeveloperKey {
     /// The key's label.
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.body.label = Some(label.into());
@@ -444,13 +444,13 @@ struct KeyIdBody<'a> {
 
 /// A pending request from [`DeepLAdminClient::deactivate_developer_key`].
 #[must_use = "a developer key is only deactivated when you call .send().await"]
-pub struct DeactivateDeveloperKey<'a> {
-    client: &'a DeepLAdminClient,
+pub struct DeactivateDeveloperKey {
+    client: DeepLAdminClient,
     key: DeveloperKeyRef,
     extra: Map<String, Value>,
 }
 
-impl DeactivateDeveloperKey<'_> {
+impl DeactivateDeveloperKey {
     extra_body_parameters_setter!();
 
     /// Check the key ID, then deactivate the key.
@@ -472,14 +472,14 @@ struct RenameBody<'a> {
 
 /// A pending request from [`DeepLAdminClient::rename_developer_key`].
 #[must_use = "a developer key is only renamed when you call .send().await"]
-pub struct RenameDeveloperKey<'a> {
-    client: &'a DeepLAdminClient,
+pub struct RenameDeveloperKey {
+    client: DeepLAdminClient,
     key: DeveloperKeyRef,
     label: String,
     extra: Map<String, Value>,
 }
 
-impl RenameDeveloperKey<'_> {
+impl RenameDeveloperKey {
     extra_body_parameters_setter!();
 
     /// Check the key ID, then rename the key.
@@ -503,14 +503,14 @@ struct LimitsBody<'a> {
 
 /// A pending request from [`DeepLAdminClient::set_developer_key_usage_limits`].
 #[must_use = "the usage limits are only changed when you call .send().await"]
-pub struct SetDeveloperKeyUsageLimits<'a> {
-    client: &'a DeepLAdminClient,
+pub struct SetDeveloperKeyUsageLimits {
+    client: DeepLAdminClient,
     key: DeveloperKeyRef,
     limits: DeveloperKeyUsageLimitsUpdate,
     extra: Map<String, Value>,
 }
 
-impl SetDeveloperKeyUsageLimits<'_> {
+impl SetDeveloperKeyUsageLimits {
     extra_body_parameters_setter!();
 
     /// Check the key ID, then change the limits.

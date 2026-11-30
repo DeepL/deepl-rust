@@ -29,6 +29,8 @@ mod retry;
 mod types;
 
 pub use auth::is_free_account_auth_key;
+/// The `chrono` version whose date types appear in this crate's API.
+pub use chrono;
 pub use client::{
     CorrectText, CreateDeveloperKey, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv,
     CreateSpokenTerms, CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
