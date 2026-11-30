@@ -1,6 +1,17 @@
-# deepl-rust
+# DeepL Rust Library
 
-An async-first Rust client for the [DeepL API](https://developers.deepl.com).
+The official Rust client library for the DeepL API.
+
+The [DeepL API][api-docs] is a language AI API that allows other computer programs
+to send texts and documents to DeepL's servers and receive high-quality
+translations and improvements to the text. This opens a whole universe of
+opportunities for developers: any translation product you can imagine can now
+be built on top of DeepL's best-in-class translation technology.
+
+The DeepL Rust library offers a convenient way for applications written in
+Rust to interact with the DeepL API. We intend to support all API functions
+with the library except those listed as out of scope below, though support for
+new features may be added to the library after they're added to the API.
 
 ## Features
 
@@ -960,6 +971,7 @@ Changelog][kac]. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 [MIT](LICENSE).
 
+[api-docs]: https://developers.deepl.com?utm_source=github&utm_medium=github-rust-readme
 [pro-account]: https://www.deepl.com/pro?utm_source=github&utm_medium=github-rust-readme
 [conv]: https://www.conventionalcommits.org/
 [kac]: https://keepachangelog.com/

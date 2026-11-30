@@ -1,4 +1,4 @@
-//! Idiomatic, async-first Rust client for the DeepL API.
+//! Official Rust client library for the DeepL API.
 //!
 //! [`DeepLClient`] covers text translation, document translation, multilingual
 //! glossaries, text improvement (rephrase and correct), languages and usage,

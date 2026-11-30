@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- The crate description, the README introduction and the crate documentation
+  say that this is the official DeepL client library for Rust.
 
 ## [2.0.0] - 2026-11-30
 ### Added
