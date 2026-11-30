@@ -349,10 +349,9 @@ fn collect_io_kinds(err: &(dyn StdError + 'static), kinds: &mut Vec<io::ErrorKin
 }
 
 /// The message of a network failure: the whole source chain, without the URL.
-fn chain_message(e: reqwest::Error) -> String {
-    let e = e.without_url();
+fn chain_message(e: &reqwest::Error) -> String {
     let mut message = e.to_string();
-    let mut source = StdError::source(&e);
+    let mut source = StdError::source(e);
     while let Some(err) = source {
         message.push_str(": ");
         message.push_str(&err.to_string());
@@ -507,10 +506,12 @@ where
                     Failure::Fatal => false,
                 };
                 let should_retry = retry || failure == Failure::BodyCutOff;
+                let e = e.without_url();
                 (
                     Error::Connection {
-                        message: chain_message(e),
+                        message: chain_message(&e),
                         should_retry,
+                        source: Some(Box::new(e)),
                     },
                     retry,
                 )
@@ -524,6 +525,7 @@ where
                             attempt_timeout.as_millis()
                         ),
                         should_retry: retry,
+                        source: None,
                     },
                     retry,
                 )

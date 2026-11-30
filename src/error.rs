@@ -16,6 +16,7 @@ const MAX_ERROR_MESSAGE: usize = 500;
 pub enum Error {
     /// HTTP 401 or 403: the auth key is invalid or not allowed to do this.
     #[error("authorization failed (HTTP {status}): {message}")]
+    #[non_exhaustive]
     Authorization {
         /// The HTTP status, 401 or 403.
         status: u16,
@@ -25,6 +26,7 @@ pub enum Error {
 
     /// HTTP 404: the resource was not found.
     #[error("not found: {message}")]
+    #[non_exhaustive]
     NotFound {
         /// The API's error message.
         message: String,
@@ -32,6 +34,7 @@ pub enum Error {
 
     /// HTTP 429 after all retries.
     #[error("too many requests: {message}")]
+    #[non_exhaustive]
     TooManyRequests {
         /// The API's error message.
         message: String,
@@ -39,6 +42,7 @@ pub enum Error {
 
     /// HTTP 456: the character or document quota is exceeded.
     #[error("quota exceeded: {message}")]
+    #[non_exhaustive]
     QuotaExceeded {
         /// The API's error message.
         message: String,
@@ -48,6 +52,7 @@ pub enum Error {
     /// variant, a response that does not parse, or a failure the API reports
     /// in a response body (such as a document translation that failed).
     #[error("{}", api_display(status, message))]
+    #[non_exhaustive]
     Api {
         /// The HTTP status of the failed response, if the failure had one.
         status: Option<u16>,
@@ -60,11 +65,17 @@ pub enum Error {
     /// The request got no HTTP response: DNS, connect, TLS, proxy, timeout or
     /// connection reset.
     #[error("connection failure: {message}")]
+    #[non_exhaustive]
     Connection {
-        /// What failed. Never contains the request URL.
+        /// What failed, including the chain of causes. Never contains the
+        /// request URL.
         message: String,
         /// Whether a retry could succeed.
         should_retry: bool,
+        /// The underlying HTTP client error, without the request URL; `None`
+        /// for an attempt timeout.
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },
 
     /// An argument is invalid; raised before any request is sent.
@@ -78,6 +89,7 @@ pub enum Error {
     /// HTTP 503 on a document download, after retries: the translation is not
     /// done yet.
     #[error("document not ready: {message}")]
+    #[non_exhaustive]
     DocumentNotReady {
         /// The API's error message.
         message: String,
@@ -88,6 +100,7 @@ pub enum Error {
     /// document was uploaded, so the caller can poll or download again without
     /// uploading (and paying for) it again.
     #[error("document translation failed: {source}")]
+    #[non_exhaustive]
     DocumentTranslation {
         /// The handle of the uploaded document, if the upload succeeded.
         handle: Option<DocumentHandle>,
@@ -104,6 +117,7 @@ pub enum Error {
     /// last job status fetched, so the caller can resume with
     /// [`wait_until_translation_memory_job_done`](crate::DeepLClient::wait_until_translation_memory_job_done).
     #[error("translation memory job failed: {source}")]
+    #[non_exhaustive]
     TranslationMemoryJob {
         /// The ID of the import or export job, if it was created.
         job_id: Option<String>,

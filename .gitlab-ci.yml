@@ -169,6 +169,7 @@ build:
   script:
     - cargo build --all-targets
     - cargo build --no-default-features --features native-tls
+    - cargo build --no-default-features --features rustls-tls-native-roots
     - cargo doc --no-deps
 
 # stage: test ----------------------

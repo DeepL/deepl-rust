@@ -146,6 +146,7 @@ open_enum! {
 
 /// A single translated text result.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct TextResult {
     /// The translated text.
     pub text: String,
@@ -177,6 +178,7 @@ pub(crate) struct TranslateResponse {
 /// [`get_source_languages`](crate::DeepLClient::get_source_languages) or
 /// [`get_target_languages`](crate::DeepLClient::get_target_languages).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Language {
     /// The language code in upper case (e.g. `"EN"`, `"DE"`, `"PT-BR"`).
     pub code: String,
@@ -190,6 +192,7 @@ pub struct Language {
 /// One source/target language pair supported for glossaries, from
 /// [`get_glossary_languages`](crate::DeepLClient::get_glossary_languages).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GlossaryLanguagePair {
     /// The glossary's source language code, in upper case.
     pub source_lang: String,
@@ -235,6 +238,7 @@ open_enum! {
 /// A feature of a [`LanguageResource`], and which side of a language pair
 /// must support it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct ResourceFeature {
     /// The feature name, matching the keys of [`LanguageSupport::features`].
     pub name: String,
@@ -251,6 +255,7 @@ pub struct ResourceFeature {
 /// A DeepL API resource and its features, from
 /// [`get_language_resources`](crate::DeepLClient::get_language_resources).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct LanguageResource {
     /// The resource name.
     pub name: LanguageResourceName,
@@ -268,6 +273,7 @@ fn features_by_name<'de, D: serde::Deserializer<'de>>(
 
 /// Support of one feature by a [`LanguageSupport`] language.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct LanguageFeature {
     /// The feature's availability for this language (e.g. `"stable"`,
     /// `"beta"`).
@@ -277,6 +283,7 @@ pub struct LanguageFeature {
 /// A language supported by a resource, from
 /// [`get_languages_for_resource`](crate::DeepLClient::get_languages_for_resource).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
 pub struct LanguageSupport {
     /// The language code as the API returns it (BCP 47, e.g. `"de"`,
     /// `"en-US"`).
@@ -443,6 +450,7 @@ pub(crate) fn check_term<'a>(term: &'a str, kind: &str) -> Result<&'a str, Error
 /// [`get_multilingual_glossary_dictionary_entries`](crate::DeepLClient::get_multilingual_glossary_dictionary_entries)
 /// returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MultilingualGlossaryDictionaryEntries {
     /// The source language code (e.g. `"en"`).
     pub source_lang: String,
@@ -471,6 +479,7 @@ impl MultilingualGlossaryDictionaryEntries {
 /// many entries it holds. Part of [`MultilingualGlossaryInfo`]; also returned by
 /// [`replace_multilingual_glossary_dictionary`](crate::DeepLClient::replace_multilingual_glossary_dictionary).
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct MultilingualGlossaryDictionaryInfo {
     /// The dictionary's source language code.
     pub source_lang: String,
@@ -483,6 +492,7 @@ pub struct MultilingualGlossaryDictionaryInfo {
 /// A multilingual glossary's metadata, without entries; fetch those with
 /// [`get_multilingual_glossary_dictionary_entries`](crate::DeepLClient::get_multilingual_glossary_dictionary_entries).
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct MultilingualGlossaryInfo {
     /// The glossary ID.
     pub glossary_id: String,
@@ -565,6 +575,7 @@ open_enum! {
 
 /// One improved text from `rephrase_text` or `correct_text`.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct WriteResult {
     /// The improved text.
     pub text: String,
@@ -588,6 +599,7 @@ pub type ConfiguredRules = BTreeMap<String, BTreeMap<String, String>>;
 /// A custom instruction of a style rule list: a free-text directive, optionally
 /// scoped to one source language, that supplements the configured rules.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct CustomInstruction {
     /// The server-assigned instruction ID.
     pub id: String,
@@ -607,6 +619,7 @@ pub struct CustomInstruction {
 /// `configured_rules` and `custom_instructions` are present on detailed
 /// responses and `None` in a list fetched without `detailed(true)`.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct StyleRuleInfo {
     /// The style rule list ID (the `style_id` sent by `translate_text`).
     pub style_id: String,
@@ -678,6 +691,7 @@ pub(crate) struct StyleProfileList {
 /// U+2029); otherwise the call returns [`Error::Argument`] without sending a
 /// request. The trimmed terms are sent, one per line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SpokenTermsEntries {
     /// The language code of the terms (e.g. `"en"`).
     pub lang: String,
@@ -1083,11 +1097,23 @@ impl From<TranslationMemoryJobWire> for TranslationMemoryJob {
 /// translated document), so [`Debug`] redacts it — it never appears in logs or
 /// error output even though [`crate::Error`] derives `Debug`.
 #[derive(Clone, Deserialize)]
+#[non_exhaustive]
 pub struct DocumentHandle {
     /// The server-assigned document ID.
     pub document_id: String,
     /// The document key, required (with the ID) to poll and download.
     pub document_key: String,
+}
+
+impl DocumentHandle {
+    /// A handle from a stored document ID and key, to check or download a
+    /// translation uploaded earlier.
+    pub fn new(document_id: impl Into<String>, document_key: impl Into<String>) -> Self {
+        Self {
+            document_id: document_id.into(),
+            document_key: document_key.into(),
+        }
+    }
 }
 
 impl std::fmt::Debug for DocumentHandle {
@@ -1115,6 +1141,7 @@ open_enum! {
 
 /// A document-status response from `POST /v2/document/{id}`.
 #[derive(Debug, Clone, Deserialize)]
+#[non_exhaustive]
 pub struct DocumentStatus {
     /// The ID of the document.
     pub document_id: String,
@@ -1431,6 +1458,7 @@ pub struct DeveloperKeyUsageLimits {
 /// assert_eq!(limits.speech_to_speech_milliseconds, None); // unchanged
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct DeveloperKeyUsageLimitsUpdate {
     /// Characters per monthly usage period.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,4 +1,4 @@
-use deepl::{DeepLClient, Error, GlossaryLanguagePair, LanguageInclude, LanguageResourceName};
+use deepl::{DeepLClient, Error, LanguageInclude, LanguageResourceName};
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -89,18 +89,13 @@ async fn glossary_languages_pair_sources_with_other_targets() {
     let pairs = client(&server).get_glossary_languages().await.unwrap();
 
     assert_eq!(only_query(&server).await, "resource=glossary");
-    let pair = |s: &str, t: &str| GlossaryLanguagePair {
-        source_lang: s.to_string(),
-        target_lang: t.to_string(),
-    };
+    let pairs: Vec<_> = pairs
+        .iter()
+        .map(|p| (p.source_lang.as_str(), p.target_lang.as_str()))
+        .collect();
     assert_eq!(
         pairs,
-        [
-            pair("DE", "EN"),
-            pair("DE", "JA"),
-            pair("EN", "DE"),
-            pair("EN", "JA")
-        ]
+        [("DE", "EN"), ("DE", "JA"), ("EN", "DE"), ("EN", "JA")]
     );
 }
 

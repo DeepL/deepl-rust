@@ -904,6 +904,7 @@ async fn storage_error_answers_are_plain_api_errors() {
                 status: Some(s),
                 message,
                 should_retry: retry,
+                ..
             } => {
                 assert_eq!(*s, status);
                 assert_eq!(*retry, should_retry, "{status}");
@@ -972,7 +973,7 @@ async fn wait_returns_the_job_error_message_on_failure() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::Api { status: None, message, should_retry: false } if message == "Invalid TMX"),
+        matches!(&err, Error::Api { status: None, message, should_retry: false, .. } if message == "Invalid TMX"),
         "{err:?}"
     );
 }
@@ -1211,6 +1212,7 @@ async fn import_from_filepath_sends_the_options() {
         job_id,
         job,
         source,
+        ..
     } = &err
     else {
         panic!("expected Error::TranslationMemoryJob, got {err:?}")
@@ -1248,7 +1250,7 @@ async fn import_from_filepath_input_errors() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
             if matches!(**source, Error::Argument(_))),
         "{err:?}"
     );
@@ -1261,7 +1263,7 @@ async fn import_from_filepath_input_errors() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
             if matches!(**source, Error::Io(_))),
         "{err:?}"
     );
@@ -1353,7 +1355,7 @@ async fn export_to_filepath_checks_the_output_before_any_request() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source }
+        matches!(&err, Error::TranslationMemoryJob { job_id: None, job: None, source, .. }
             if matches!(**source, Error::Io(_))),
         "{err:?}"
     );
@@ -1402,6 +1404,7 @@ async fn export_to_filepath_wraps_a_failed_job_and_removes_the_output() {
         job_id,
         job,
         source,
+        ..
     } = &err
     else {
         panic!("expected Error::TranslationMemoryJob, got {err:?}")

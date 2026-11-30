@@ -35,6 +35,7 @@ async fn main() -> Result<(), Error> {
         Err(Error::DocumentTranslation {
             handle: Some(handle),
             source,
+            ..
         }) => {
             eprintln!("document {} failed: {source}", handle.document_id);
             Err(*source)

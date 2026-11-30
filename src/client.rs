@@ -2186,6 +2186,7 @@ impl WriteRequest {
 /// A custom instruction given inline to [`DeepLClient::create_style_rule`],
 /// sent as `{label, prompt, source_language}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct CustomInstructionInput {
     /// A short human-readable label.
     pub label: String,

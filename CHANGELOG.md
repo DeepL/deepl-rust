@@ -5,6 +5,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `DocumentHandle::new(document_id, document_key)` to resume a document
+  translation from a stored ID and key.
+- `rustls-tls-native-roots` feature: `rustls` with the operating system's root
+  certificates.
+- `Error::Connection` has a `source` field and returns the HTTP client error
+  (without the request URL) from `std::error::Error::source()`.
+
+### Changed
+- **Breaking:** the response and input structs that were not yet
+  `#[non_exhaustive]` now are: `TextResult`, `WriteResult`, `Language`,
+  `GlossaryLanguagePair`, `LanguageResource`, `ResourceFeature`,
+  `LanguageSupport`, `LanguageFeature`, `MultilingualGlossaryInfo`,
+  `MultilingualGlossaryDictionaryInfo`, `MultilingualGlossaryDictionaryEntries`,
+  `StyleRuleInfo`, `CustomInstruction`, `CustomInstructionInput`,
+  `SpokenTermsEntries`, `DocumentHandle`, `DocumentStatus` and
+  `DeveloperKeyUsageLimitsUpdate`. New API fields can then be added in minor
+  releases. Build the input structs with their `new` constructors.
+- **Breaking:** the struct variants of `Error` are `#[non_exhaustive]`; match
+  them with `..`.
+- **Breaking:** the `reqwest` dependency no longer enables `rustls-tls` by
+  itself, so `default-features = false, features = ["native-tls"]` no longer
+  also builds `rustls`. With default features off, enable one TLS feature.
 
 ## [1.0.0] - 2026-11-30
 ### Added

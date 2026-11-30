@@ -145,7 +145,7 @@ async fn default_max_retries_is_five_retries_after_the_first_attempt() {
         .unwrap_err();
 
     assert_eq!(requests(&server).await, 6);
-    assert!(matches!(&err, Error::TooManyRequests { message } if message == "slow down"));
+    assert!(matches!(&err, Error::TooManyRequests { message, .. } if message == "slow down"));
     assert_eq!(err.status(), Some(429));
     assert!(err.should_retry());
 }
@@ -525,6 +525,31 @@ async fn refused_connections_are_retried_also_for_creates() {
         "{err:?}"
     );
     assert_eq!(err.status(), None);
+}
+
+#[tokio::test]
+async fn a_connection_failure_keeps_its_cause_without_the_url() {
+    let addr = closed_port().await;
+    let rec = RecordingSleeper::default();
+    let err = builder(&format!("http://{addr}"), &rec)
+        .max_retries(0)
+        .build()
+        .unwrap()
+        .get_usage()
+        .await
+        .unwrap_err();
+    let source = std::error::Error::source(&err).expect("connection error has a source");
+    assert!(
+        source.downcast_ref::<reqwest::Error>().is_some(),
+        "{source:?}"
+    );
+    let mut chain = String::new();
+    let mut cause = Some(source);
+    while let Some(c) = cause {
+        chain.push_str(&format!("{c} | {c:?}\n"));
+        cause = c.source();
+    }
+    assert!(!chain.contains("/v2/usage"), "{chain}");
 }
 
 #[tokio::test]

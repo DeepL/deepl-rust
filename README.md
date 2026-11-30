@@ -32,12 +32,22 @@ The crate is `deepl-rust` and is imported in code as `deepl`. Add it to your
 
 ```toml
 [dependencies]
-deepl-rust = "1"
+deepl-rust = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-Minimum supported Rust version (MSRV): **1.86**. TLS backend is `rustls` by
-default; enable the `native-tls` feature to use the platform TLS stack.
+Minimum supported Rust version (MSRV): **1.86**.
+
+TLS backend, chosen by Cargo feature:
+
+- `rustls-tls` (default): `rustls` with the bundled Mozilla root certificates.
+- `rustls-tls-native-roots`: `rustls` with the operating system's root
+  certificates, for example behind a TLS-inspecting corporate proxy.
+- `native-tls`: the platform TLS stack.
+
+To use a non-default backend, turn off the default features, for example
+`deepl-rust = { version = "2", default-features = false, features = ["native-tls"] }`.
+With no TLS feature enabled, requests to `https` URLs fail.
 
 ## Usage
 
@@ -159,7 +169,9 @@ client.translate_document_download(&handle, "report.de.docx").await?;
 ```
 
 - `translate_document_upload(..)` returns a `DocumentHandle`. It is retried
-  only on HTTP 429 and on failures before the upload was sent.
+  only on HTTP 429 and on failures before the upload was sent. To resume
+  from a stored ID and key, build one with
+  `DocumentHandle::new(document_id, document_key)`.
 - `translate_document_get_status(..)` returns a `DocumentStatus`:
   `document_id`, `status`, and `seconds_remaining`, `billed_characters` and
   `error_message` when the API sends them. `ok()` is false once the
@@ -785,6 +797,15 @@ if let Some(ModelType::Other(model)) = &result.model_type_used {
 Match on these enums with a wildcard arm (`_ => ...`): they are
 `#[non_exhaustive]`, so new variants are not a breaking change.
 
+### Result types
+
+The structs the API returns are `#[non_exhaustive]`: read their public fields,
+but do not build them with a struct literal, since new API fields are added in
+minor releases. In your own tests, build one that implements `Deserialize`
+from the API's JSON with `serde_json`. The input structs (`CustomInstructionInput`,
+`SpokenTermsEntries`, `MultilingualGlossaryDictionaryEntries`,
+`DeveloperKeyUsageLimitsUpdate`, `DocumentHandle`) have a `new` constructor.
+
 ### Errors
 
 All fallible operations return `Result<T, deepl::Error>`. Every error from an
@@ -794,6 +815,11 @@ the call could succeed. An error raised on a successful response (a body
 that does not parse, or fewer results than texts sent) has no status:
 `status()` is `None`.
 
+The enum and its struct variants are `#[non_exhaustive]`: match variants
+with `..` (`Error::NotFound { message, .. }`) and add a wildcard arm.
+`Error::Connection` and the two wrapping variants return their cause from
+`std::error::Error::source()`.
+
 | Variant | Meaning |
 |---|---|
 | `Error::Authorization { status, message }` | 401 or 403: the auth key is invalid or not allowed |
@@ -801,7 +827,7 @@ that does not parse, or fewer results than texts sent) has no status:
 | `Error::TooManyRequests { message }` | 429, after all retries |
 | `Error::QuotaExceeded { message }` | 456: character or document quota exceeded |
 | `Error::Api { status, message, should_retry }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
-| `Error::Connection { message, should_retry }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
+| `Error::Connection { message, should_retry, source }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument(_)` | an invalid argument, raised before any request |
 | `Error::Io(_)` | local file read/write failure (document and translation memory file APIs) |
 | `Error::DocumentNotReady { message }` | 503 on a document download: the translation is not done |

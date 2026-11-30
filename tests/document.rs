@@ -579,7 +579,7 @@ async fn wait_returns_the_api_error_message_on_failure() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::Api { status: None, message, should_retry: false }
+        matches!(&err, Error::Api { status: None, message, should_retry: false, .. }
             if message == "Unsupported file"),
         "{err:?}"
     );
@@ -706,7 +706,7 @@ async fn download_503_is_retried_then_document_not_ready() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentNotReady { message } if message == "Document not ready"),
+        matches!(&err, Error::DocumentNotReady { message, .. } if message == "Document not ready"),
         "{err:?}"
     );
     assert_eq!(err.status(), Some(503));
@@ -826,7 +826,7 @@ async fn translate_document_failure_carries_the_handle_and_removes_the_output() 
         .await
         .unwrap_err();
 
-    let Error::DocumentTranslation { handle, source } = &err else {
+    let Error::DocumentTranslation { handle, source, .. } = &err else {
         panic!("expected DocumentTranslation, got {err:?}")
     };
     let handle = handle.as_ref().expect("handle set after upload");
@@ -859,7 +859,7 @@ async fn translate_document_passes_the_timeout_to_the_wait() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: Some(_), source }
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), source, .. }
             if matches!(source.as_ref(), Error::Api { status: None, .. })),
         "{err:?}"
     );
@@ -895,7 +895,7 @@ async fn translate_document_copies_status_and_retry_from_the_cause() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: Some(_), source }
+        matches!(&err, Error::DocumentTranslation { handle: Some(_), source, .. }
             if matches!(source.as_ref(), Error::DocumentNotReady { .. })),
         "{err:?}"
     );
@@ -934,7 +934,7 @@ async fn translate_document_to_an_existing_output_fails_before_any_request() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: None, source }
+        matches!(&err, Error::DocumentTranslation { handle: None, source, .. }
             if matches!(source.as_ref(), Error::Io(_))),
         "{err:?}"
     );
@@ -957,7 +957,7 @@ async fn translate_document_wraps_upload_argument_errors() {
         .unwrap_err();
 
     assert!(
-        matches!(&err, Error::DocumentTranslation { handle: None, source }
+        matches!(&err, Error::DocumentTranslation { handle: None, source, .. }
             if matches!(source.as_ref(), Error::Argument(_))),
         "{err:?}"
     );
