@@ -42,7 +42,7 @@ TLS backend, chosen by Cargo feature:
 
 - `rustls` (default): `rustls`, verifying certificates against the operating
   system's trust store, so a TLS-inspecting corporate proxy trusted by the
-  system works. Building it needs a C compiler (for `aws-lc-rs`).
+  system works. Building it needs a C compiler (for `aws-lc-rs`), as before.
 - `native-tls`: the platform TLS stack (OpenSSL on Linux).
 
 To use a non-default backend, turn off the default features, for example

@@ -25,11 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StyleRuleInfo`, `CustomInstruction`, `CustomInstructionInput`,
   `SpokenTermsEntries`, `DocumentHandle`, `DocumentStatus` and
   `DeveloperKeyUsageLimitsUpdate`. New API fields can then be added in minor
-  releases. Build the input structs with their `new` constructors.
+  releases. None of them can be built with a struct literal any more. Build
+  the input structs with their `new` constructors. Build response values for
+  tests from the API's JSON with `serde_json::from_value`, or with
+  `Language::new` and `GlossaryLanguagePair::new`.
 - **Breaking:** every variant of `Error` is a `#[non_exhaustive]` struct
   variant; match them with `..`. `Error::Argument(message)` is now
   `Error::Argument { message, .. }` and `Error::Io(error)` is
-  `Error::Io { source, .. }`.
+  `Error::Io { source, .. }`. Code outside this crate can no longer construct
+  an `Error`: a test double that returned a `deepl::Error` needs its own error
+  type, or an error from a real call.
 - **Breaking:** an error with a cause returns it from
   `std::error::Error::source()` and no longer repeats it in its own message,
   so error reporters that print the source chain (`anyhow`, `eyre`) show it
@@ -46,15 +51,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Unknown(UnknownValue)` instead of `Other(String)`. It cannot be built or
   matched by its text, so adding a variant in a minor release cannot change
   which match arm runs. Build one with `From<&str>`, read it with `as_str()`.
-- **Breaking:** the response structs no longer implement `Eq`, and
-  `UsageDetail` no longer implements `Copy`, so fields of any type can be added
-  later. `PartialEq` and `Clone` stay. Borrow a `UsageDetail` out of `Usage`
+- **Breaking:** `Language`, `GlossaryLanguagePair`, `ResourceFeature`,
+  `LanguageResource`, `LanguageFeature`, `LanguageSupport`, `Usage`,
+  `UsageDetail`, `UsageProduct`, `DeveloperKey` and `DeveloperKeyUsageLimits`
+  no longer implement `Eq`, and `UsageDetail` no longer implements `Copy`, so
+  fields of any type can be added later. `PartialEq` and `Clone` stay: compare
+  values with `==`, or compare their fields where an `Eq` bound is required.
+  Borrow a `UsageDetail` out of `Usage`
   (`if let Some(character) = &usage.character`) or clone it.
 - **Breaking:** `StyleRuleInfo::version` is a `u32` (was `u64`).
 - **Breaking:** the TLS features are `rustls` (default) and `native-tls`;
   `rustls-tls` is renamed to `rustls`. `rustls` now verifies certificates
   against the operating system's trust store instead of bundled Mozilla roots,
-  and building it needs a C compiler. The TLS backend is only built when its
+  and uses `aws-lc-rs` instead of `ring`; building it still needs a C
+  compiler. The TLS backend is only built when its
   feature is on: `default-features = false, features = ["native-tls"]` no
   longer also builds `rustls`, and with no TLS feature `https` requests fail.
 - The HTTP client is `reqwest` 0.13 (was 0.12).
