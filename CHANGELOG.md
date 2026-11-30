@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which match arm runs. Build one with `From<&str>`, read it with `as_str()`.
 - **Breaking:** the response structs no longer implement `Eq`, and
   `UsageDetail` no longer implements `Copy`, so fields of any type can be added
-  later. `PartialEq` and `Clone` stay.
+  later. `PartialEq` and `Clone` stay. Borrow a `UsageDetail` out of `Usage`
+  (`if let Some(character) = &usage.character`) or clone it.
 - **Breaking:** `StyleRuleInfo::version` is a `u32` (was `u64`).
 - **Breaking:** the TLS features are `rustls` (default) and `native-tls`;
   `rustls-tls` is renamed to `rustls`. `rustls` now verifies certificates
@@ -59,7 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The HTTP client is `reqwest` 0.13 (was 0.12).
 
 ### Removed
-- **Breaking:** `impl From<std::io::Error> for Error`.
+- **Breaking:** `impl From<std::io::Error> for Error`. The `?` operator no
+  longer turns an `std::io::Error` of your own code into a `deepl::Error`. A
+  function that does its own I/O next to DeepL calls needs an error type that
+  holds both, for example `Box<dyn std::error::Error>` or `anyhow::Error`.
 
 ### Fixed
 - `translate_document_get_status`, `translate_document_wait_until_done` and

@@ -241,7 +241,7 @@ let write_langs = client
     .await?;
 
 let usage = client.get_usage().await?;
-if let Some(character) = usage.character {
+if let Some(character) = &usage.character {
     println!("characters: {} of {}", character.count, character.limit);
 }
 if usage.any_character_limit_reached() {
@@ -628,6 +628,8 @@ let job = client
 client.download_translation_memory_export(&job, "legal-export.tmx").await?;
 
 // Import step by step: create the job, upload the file, wait for it.
+// `deepl::Error` does not convert from `std::io::Error`: read the file in a
+// function with your own error type (`Box<dyn std::error::Error>`, `anyhow`).
 let content = std::fs::read("legal.tmx")?;
 let import = client
     .create_translation_memory_import("legal.tmx", content.len() as u64)
