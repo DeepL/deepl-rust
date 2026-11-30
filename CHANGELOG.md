@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Error::Connection` has a `cause` field with the HTTP client error (without
   the request URL).
 - `chrono` is re-exported as `deepl::chrono`.
+- Every result struct implements `PartialEq`, so results can be compared in
+  tests with `assert_eq!`.
 
 ### Changed
 - **Breaking:** the response and input structs that were not yet

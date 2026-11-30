@@ -348,6 +348,7 @@ async fn translate_unknown_response_enum_values_are_kept() {
         .send()
         .await
         .expect("an unknown enum value must not fail the call");
+    assert_eq!(out, out.clone());
     assert_eq!(out.model_type_used, Some(ModelType::from("next_gen")));
     assert_eq!(
         out.tag_handling_version,

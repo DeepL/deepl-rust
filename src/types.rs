@@ -168,7 +168,7 @@ open_enum! {
 }
 
 /// A single translated text result.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TextResult {
     /// The translated text.
@@ -522,7 +522,7 @@ impl MultilingualGlossaryDictionaryEntries {
 /// One dictionary of a glossary without its entries: the language pair and how
 /// many entries it holds. Part of [`MultilingualGlossaryInfo`]; also returned by
 /// [`replace_multilingual_glossary_dictionary`](crate::DeepLClient::replace_multilingual_glossary_dictionary).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct MultilingualGlossaryDictionaryInfo {
     /// The dictionary's source language code.
@@ -535,7 +535,7 @@ pub struct MultilingualGlossaryDictionaryInfo {
 
 /// A multilingual glossary's metadata, without entries; fetch those with
 /// [`get_multilingual_glossary_dictionary_entries`](crate::DeepLClient::get_multilingual_glossary_dictionary_entries).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct MultilingualGlossaryInfo {
     /// The glossary ID.
@@ -618,7 +618,7 @@ open_enum! {
 }
 
 /// One improved text from `rephrase_text` or `correct_text`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct WriteResult {
     /// The improved text.
@@ -642,7 +642,7 @@ pub type ConfiguredRules = BTreeMap<String, BTreeMap<String, String>>;
 
 /// A custom instruction of a style rule list: a free-text directive, optionally
 /// scoped to one source language, that supplements the configured rules.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct CustomInstruction {
     /// The server-assigned instruction ID.
@@ -662,7 +662,7 @@ pub struct CustomInstruction {
 ///
 /// `configured_rules` and `custom_instructions` are present on detailed
 /// responses and `None` in a list fetched without `detailed(true)`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct StyleRuleInfo {
     /// The style rule list ID (the `style_id` sent by `translate_text`).
@@ -693,7 +693,7 @@ pub(crate) struct StyleRuleList {
 /// A style profile: a named set of linked glossaries, style rule lists and
 /// translation memories that `translate_text` applies through
 /// [`TranslateText::style_profile`](crate::TranslateText::style_profile).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct StyleProfile {
     /// The style profile ID (the `style_profile_id` sent by `translate_text`).
@@ -759,7 +759,7 @@ impl SpokenTermsEntries {
 /// One term list of a spoken terms collection without its terms: the language
 /// and how many terms it holds. Part of [`SpokenTerms`]; also returned by
 /// [`replace_spoken_terms_list`](crate::DeepLClient::replace_spoken_terms_list).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct SpokenTermsList {
     /// The language code of the list.
@@ -770,7 +770,7 @@ pub struct SpokenTermsList {
 
 /// A spoken terms collection's metadata, without the terms; fetch those with
 /// [`get_spoken_terms_entries`](crate::DeepLClient::get_spoken_terms_entries).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct SpokenTerms {
     /// The spoken terms collection ID.
@@ -807,7 +807,7 @@ impl From<SpokenTermsEntriesWire> for SpokenTermsEntries {
 /// A translation memory's metadata, as returned by
 /// [`get_translation_memory`](crate::DeepLClient::get_translation_memory) and
 /// [`list_translation_memories`](crate::DeepLClient::list_translation_memories).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TranslationMemoryInfo {
     /// The translation memory ID (the `translation_memory_id` used by
@@ -836,7 +836,7 @@ pub(crate) struct TranslationMemoryList {
 
 /// The translation of a [`TranslationMemorySegment`] into one target
 /// language.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TranslationMemoryTargetSegment {
     /// The target segment ID.
@@ -857,7 +857,7 @@ pub struct TranslationMemoryTargetSegment {
 }
 
 /// A source segment of a translation memory with its translations.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TranslationMemorySegment {
     /// The source segment ID.
@@ -879,7 +879,7 @@ pub struct TranslationMemorySegment {
 
 /// One page of the segments of a translation memory, as returned by
 /// [`list_translation_memory_segments`](crate::DeepLClient::list_translation_memory_segments).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TranslationMemorySegments {
     /// The segments on this page.
@@ -897,7 +897,7 @@ pub struct TranslationMemorySegments {
 /// A created translation memory import job, as returned by
 /// [`create_translation_memory_import`](crate::DeepLClient::create_translation_memory_import).
 /// Upload the file to `upload_url`, then poll the job.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct TranslationMemoryImport {
     /// The import job ID.
@@ -912,7 +912,7 @@ pub struct TranslationMemoryImport {
 
 /// A translation memory export job, as returned by
 /// [`create_translation_memory_export`](crate::DeepLClient::create_translation_memory_export).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TranslationMemoryExport {
     /// The export job ID.
@@ -961,7 +961,7 @@ open_enum! {
 /// The status of a translation memory job and, once it finishes, its output.
 /// The API's nested `status_metadata` and `error` objects are flattened into
 /// `required_action` and `error_message`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "TranslationMemoryJobResultWire")]
 #[non_exhaustive]
 pub struct TranslationMemoryJobResult {
@@ -1028,7 +1028,7 @@ impl From<TranslationMemoryJobResultWire> for TranslationMemoryJobResult {
 /// A translation memory import or export job, as returned by
 /// [`get_translation_memory_job`](crate::DeepLClient::get_translation_memory_job).
 /// The API's nested `parameters` and `source_file` objects are flattened.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "TranslationMemoryJobWire")]
 #[non_exhaustive]
 pub struct TranslationMemoryJob {
@@ -1140,7 +1140,7 @@ impl From<TranslationMemoryJobWire> for TranslationMemoryJob {
 /// `document_key` is a bearer credential (it authorizes downloading the
 /// translated document), so [`Debug`] redacts it — it never appears in logs or
 /// error output even though [`crate::Error`] derives `Debug`.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct DocumentHandle {
     /// The server-assigned document ID.
@@ -1184,7 +1184,7 @@ open_enum! {
 }
 
 /// A document-status response from `POST /v2/document/{id}`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct DocumentStatus {
     /// The ID of the document.
