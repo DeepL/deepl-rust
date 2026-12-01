@@ -31,7 +31,7 @@ An MR is **High** risk when it does any of the following:
   `Cargo.toml`, `.releaserc.mjs`, `.github/workflows/release.yml` or the `publish to crates.io` job.
 - Removes or weakens a check: a CI job or script line, an added `allow_failure`, `-D warnings`,
   `[lints]` in `Cargo.toml`, `#![warn(missing_docs)]`, or the patterns of `ci/clean-repo-lint.sh`.
-- Adds an internal reference (internal hostname or URL, internal ticket key, channel or person's
+- Adds an internal reference (internal hostname or URL, chat channel or person's
   name) to a tracked file. Every tracked file is mirrored to the public GitHub repository.
 
 ### Medium risk
