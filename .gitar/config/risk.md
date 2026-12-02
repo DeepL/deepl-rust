@@ -56,12 +56,3 @@ An MR is **Medium** risk when it does any of the following and nothing in the Hi
 ## 2. Auto-approval criteria
 
 None beyond the central policy.
-
-## 3. Auto-apply criteria
-
-Gitar must **not** apply changes on its own when:
-
-- The change touches a public item in `src/**`, or alters behavior: logic, defaults, error handling,
-  retries or request building.
-- The change touches `Cargo.toml`, `.bumpversion.toml`, `.releaserc.mjs` or a released section of
-  `CHANGELOG.md`.
