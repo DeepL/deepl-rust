@@ -1,18 +1,8 @@
 # Auto-approval policy for deepl-rust
 
-This repository adopts the global policy. It removes no allowed class and adds the deny rules below.
+This repository adopts the global policy unchanged. It removes no allowed class and adds no deny
+rule.
 
-As a review-by-risk pilot repository (`P-1`), it is rated against `.gitar/config/risk.md`.
-
-## Deny rules
-
-Leave the merge request for human review when it:
-
-- adds, removes or updates a dependency in `[dependencies]` or `[build-dependencies]` of
-  `Cargo.toml`, including its version or features, because these updates change what users of the
-  published crate install;
-- adds or changes `.auto-approve.yaml` or a Renovate config (`renovate.json`, `renovate.json5`,
-  `.renovaterc`, `.renovaterc.json`);
-- cuts a release: it updates the version in `Cargo.toml` or `current_version` in
-  `.bumpversion.toml`, or moves the `## [Unreleased]` section of `CHANGELOG.md` into a version
-  section.
+As a review-by-risk pilot repository (`P-1`), Gitar rates each merge request against
+`.gitar/config/risk.md`. Gitar approves a Low or Medium rating and leaves a High rating for human
+review. `.gitar/config/merge.md` limits auto-merge to a Low rating.

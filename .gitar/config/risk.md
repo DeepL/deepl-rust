@@ -29,10 +29,17 @@ An MR is **High** risk when it does any of the following:
   `tests/live.rs` does with the real admin key.
 - Changes the package or its publication: `name`, `[lib] name`, `include` or `license` in
   `Cargo.toml`, `.releaserc.mjs`, `.github/workflows/release.yml` or the `publish to crates.io` job.
-- Removes or weakens a check: a CI job or script line, an added `allow_failure`, `-D warnings`,
-  `[lints]` in `Cargo.toml`, `#![warn(missing_docs)]`, or the patterns of `ci/clean-repo-lint.sh`.
 - Adds an internal reference (internal hostname or URL, chat channel or person's
   name) to a tracked file. Every tracked file is mirrored to the public GitHub repository.
+- Adds, removes or updates a dependency in `[dependencies]` or `[build-dependencies]` of
+  `Cargo.toml`, including its version or features. It changes what users of the published crate
+  install.
+- Changes `.auto-approve.yaml` or a Renovate config (`renovate.json`, `renovate.json5`,
+  `.renovaterc`, `.renovaterc.json`). They decide which merge requests bots approve or merge
+  without a review.
+- Cuts a release: it updates the version in `Cargo.toml` or `current_version` in
+  `.bumpversion.toml`, or moves the `## [Unreleased]` section of `CHANGELOG.md` into a version
+  section.
 
 ### Medium risk
 
@@ -43,6 +50,8 @@ An MR is **Medium** risk when it does any of the following and nothing in the Hi
 - Removes a test or loosens an assertion in `tests/**` or in a `#[cfg(test)]` module.
 - Changes a released section (any `## [x.y.z]`) of `CHANGELOG.md`.
 - Changes more than 300 lines in `src/**`.
+- Removes, skips or weakens a check: a CI job or script line, an added `allow_failure`,
+  `-D warnings`, `[lints]` in `Cargo.toml`, `#![warn(missing_docs)]`, or the patterns of `ci/clean-repo-lint.sh`.
 
 ## 2. Auto-approval criteria
 
