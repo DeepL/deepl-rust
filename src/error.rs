@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::types::{DocumentHandle, TranslationMemoryJob};
+use crate::types::{DocumentHandle, ExampleDocumentJob, TranslationMemoryJob};
 
 /// Max characters of an API error message kept in an [`Error`]: bounds how much
 /// response text (user content, document details) ends up in error values.
@@ -140,6 +140,22 @@ pub enum Error {
         /// The cause.
         source: Box<Error>,
     },
+
+    /// Any failure of
+    /// [`import_example_document_from_filepath`](crate::DeepLClient::import_example_document_from_filepath),
+    /// wrapping the cause. Carries the job ID once the job was created and the
+    /// last job status fetched, so the caller can resume with
+    /// [`wait_until_example_document_job_done`](crate::DeepLClient::wait_until_example_document_job_done).
+    #[error("example document job failed")]
+    #[non_exhaustive]
+    ExampleDocumentJob {
+        /// The ID of the import job, if it was created.
+        job_id: Option<String>,
+        /// The last job status fetched; `None` before the first status check.
+        job: Option<Box<ExampleDocumentJob>>,
+        /// The cause.
+        source: Box<Error>,
+    },
 }
 
 fn connection_display(
@@ -181,7 +197,8 @@ impl Error {
             Error::Api { status, .. } => *status,
             Error::DocumentNotReady { .. } => Some(503),
             Error::DocumentTranslation { source, .. }
-            | Error::TranslationMemoryJob { source, .. } => source.status(),
+            | Error::TranslationMemoryJob { source, .. }
+            | Error::ExampleDocumentJob { source, .. } => source.status(),
             _ => None,
         }
     }
@@ -198,7 +215,8 @@ impl Error {
                 *should_retry
             }
             Error::DocumentTranslation { source, .. }
-            | Error::TranslationMemoryJob { source, .. } => source.should_retry(),
+            | Error::TranslationMemoryJob { source, .. }
+            | Error::ExampleDocumentJob { source, .. } => source.should_retry(),
             _ => false,
         }
     }

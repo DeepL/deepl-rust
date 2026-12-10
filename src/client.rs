@@ -16,7 +16,9 @@ use crate::error::Error;
 use crate::retry::{self, Body, RetryClass, RetrySettings, Sleeper, TokioSleeper};
 use crate::types::{
     check_term, ConfiguredRules, CustomInstruction, CustomInstructionRef, DictionaryEntriesList,
-    DocumentHandle, DocumentStatus, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
+    DocumentHandle, DocumentStatus, ExampleDocumentImport, ExampleDocumentImportRef,
+    ExampleDocumentInfo, ExampleDocumentJob, ExampleDocumentJobRef, ExampleDocumentList,
+    ExampleDocumentRef, Formality, GlossaryEntries, GlossaryLanguagePair, Language,
     LanguageInclude, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
     MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
     MultilingualGlossaryInfo, MultilingualGlossaryList, MultilingualGlossaryRef,
@@ -1119,12 +1121,7 @@ impl DeepLClient {
         &self,
         job: impl Into<TranslationMemoryJobRef>,
     ) -> Result<TranslationMemoryJob, Error> {
-        let job = job.into();
-        if job.0.is_empty() {
-            return Err(Error::argument("job must not be empty".to_string()));
-        }
-        let path = format!("/v3/translation_memories/jobs/{}", segment(&job.0));
-        self.get_json(&path, &[]).await
+        self.get_job(&job.into().0).await
     }
 
     /// Upload a TMX file to the upload URL of an import job, given as the
@@ -1243,11 +1240,164 @@ impl DeepLClient {
         }
     }
 
+    /// List one page of the example documents on the account, newest first.
+    /// Set the page with [`ListExampleDocuments::page`] and
+    /// [`ListExampleDocuments::page_size`] (the API defaults to page 0 with
+    /// 10 items), then call [`ListExampleDocuments::send`].
+    pub fn list_example_documents(&self) -> ListExampleDocuments {
+        ListExampleDocuments {
+            client: self.clone(),
+            page: None,
+            page_size: None,
+        }
+    }
+
+    /// Fetch an example document's metadata, by ID or as an
+    /// [`ExampleDocumentInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the example
+    /// document ID is empty.
+    pub async fn get_example_document(
+        &self,
+        example_document: impl Into<ExampleDocumentRef>,
+    ) -> Result<ExampleDocumentInfo, Error> {
+        let path = example_document_path(&example_document.into())?;
+        self.get_json(&path, &[]).await
+    }
+
+    /// Delete an example document, by ID or as an [`ExampleDocumentInfo`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the example
+    /// document ID is empty.
+    pub async fn delete_example_document(
+        &self,
+        example_document: impl Into<ExampleDocumentRef>,
+    ) -> Result<(), Error> {
+        let path = example_document_path(&example_document.into())?;
+        self.send_no_content(Method::DELETE, &path, &[]).await
+    }
+
+    /// Create a job that imports a file as a new example document. The
+    /// request declares the file by name and size; the extension of
+    /// `file_name` decides how the file is read. Upload the file itself to the
+    /// returned [`upload_url`](ExampleDocumentImport::upload_url), then poll
+    /// [`get_example_document_job`](Self::get_example_document_job) until the
+    /// job is done. Finish with [`CreateExampleDocumentImport::send`]. The
+    /// request is retried only when it was not sent, so a retry never creates
+    /// a second job.
+    ///
+    /// `send` returns [`Error::Argument`] without sending a request if
+    /// `file_name` is empty or `content_length` is 0, and
+    /// [`Error::QuotaExceeded`] if the account has reached its example
+    /// document limit.
+    pub fn create_example_document_import(
+        &self,
+        file_name: impl Into<String>,
+        content_length: u64,
+    ) -> CreateExampleDocumentImport {
+        CreateExampleDocumentImport {
+            client: self.clone(),
+            file_name: file_name.into(),
+            content_length,
+            content_type: None,
+            display_name: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Upload a file to the upload URL of an example document import job,
+    /// given as the [`ExampleDocumentImport`] from
+    /// [`create_example_document_import`](Self::create_example_document_import)
+    /// or as the URL. Chain
+    /// [`content_type`](UploadExampleDocumentFile::content_type), then call
+    /// [`send`](UploadExampleDocumentFile::send).
+    ///
+    /// The upload URL is a pre-signed storage URL, not the DeepL API: the
+    /// request carries no `Authorization` header and none of the client's
+    /// [`headers`](DeepLClientBuilder::headers), only its `User-Agent`. The
+    /// API notices the upload with a delay, so the job reports
+    /// [`AwaitingInput`](crate::ExampleDocumentJobStatus::AwaitingInput) for
+    /// a while afterwards.
+    pub fn upload_example_document_file(
+        &self,
+        example_document_import: impl Into<ExampleDocumentImportRef>,
+        content: impl Into<Vec<u8>>,
+    ) -> UploadExampleDocumentFile {
+        UploadExampleDocumentFile {
+            client: self.clone(),
+            upload_url: example_document_import.into(),
+            content: content.into(),
+            content_type: None,
+        }
+    }
+
+    /// Import the file at `input` as a new example document: create the
+    /// import job, upload the file and wait until the job completes. The file
+    /// name sent is the last component of `input`; its extension decides how
+    /// the file is read. Chain options, then call
+    /// [`send`](ImportExampleDocumentFromFilepath::send).
+    ///
+    /// ```no_run
+    /// # async fn run(client: deepl::DeepLClient) -> Result<(), deepl::Error> {
+    /// let job = client
+    ///     .import_example_document_from_filepath("newsletter.docx")
+    ///     .display_name("Member newsletter")
+    ///     .send()
+    ///     .await?;
+    /// println!("{:?}", job.result().and_then(|r| r.example_document_id.as_deref()));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn import_example_document_from_filepath(
+        &self,
+        input: impl AsRef<Path>,
+    ) -> ImportExampleDocumentFromFilepath {
+        ImportExampleDocumentFromFilepath {
+            client: self.clone(),
+            input: input.as_ref().to_path_buf(),
+            content_type: None,
+            display_name: None,
+            timeout: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Fetch the current state of an example document import job, by ID or
+    /// as an [`ExampleDocumentJob`].
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the job ID is
+    /// empty.
+    pub async fn get_example_document_job(
+        &self,
+        job: impl Into<ExampleDocumentJobRef>,
+    ) -> Result<ExampleDocumentJob, Error> {
+        self.get_job(&job.into().0).await
+    }
+
+    /// Wait until an example document import job completes, checking its
+    /// status every 5 s, by ID or as an [`ExampleDocumentJob`]. Chain
+    /// [`timeout`](WaitUntilExampleDocumentJobDone::timeout), then call
+    /// [`send`](WaitUntilExampleDocumentJobDone::send).
+    ///
+    /// A job whose file is never uploaded does not finish until its upload
+    /// URL expires; set a timeout when that can happen.
+    pub fn wait_until_example_document_job_done(
+        &self,
+        job: impl Into<ExampleDocumentJobRef>,
+    ) -> WaitUntilExampleDocumentJobDone {
+        WaitUntilExampleDocumentJobDone {
+            client: self.clone(),
+            job: job.into(),
+            timeout: None,
+        }
+    }
+
     async fn upload_storage(
         &self,
         upload_url: &str,
         content: bytes::Bytes,
         content_type: &str,
+        what: &str,
     ) -> Result<(), Error> {
         if upload_url.is_empty() {
             return Err(Error::argument("upload_url must not be empty".to_string()));
@@ -1263,7 +1413,7 @@ impl DeepLClient {
                 )))
         })
         .await
-        .map_err(|e| e.into_storage_error("uploading the translation memory file failed"))?;
+        .map_err(|e| e.into_storage_error(&format!("uploading the {what} failed")))?;
         Ok(())
     }
 
@@ -1279,33 +1429,35 @@ impl DeepLClient {
         .map_err(|e| e.into_storage_error("downloading the translation memory export failed"))
     }
 
-    /// Poll a translation memory job until it completes; `last` holds the last
-    /// status fetched, for the file helpers' error.
-    async fn wait_until_translation_memory_job_completed(
+    /// Fetch a translation memory or example document job by ID.
+    async fn get_job<J: PolledJob>(&self, job_id: &str) -> Result<J, Error> {
+        if job_id.is_empty() {
+            return Err(Error::argument("job must not be empty".to_string()));
+        }
+        let path = format!("{}/{}", J::PATH, segment(job_id));
+        self.get_json(&path, &[]).await
+    }
+
+    /// Poll a job until it completes; `last` holds the last status fetched,
+    /// for the file helpers' error.
+    async fn wait_until_job_completed<J: PolledJob>(
         &self,
-        job: TranslationMemoryJobRef,
+        job_id: &str,
         timeout: Option<Duration>,
-        last: &mut Option<TranslationMemoryJob>,
-    ) -> Result<TranslationMemoryJob, Error> {
+        last: &mut Option<J>,
+    ) -> Result<J, Error> {
         // A timeout too large to add to the clock is no limit.
         let deadline = timeout.and_then(|t| Instant::now().checked_add(t));
-        let mut current = self.get_translation_memory_job(job).await?;
+        let mut current: J = self.get_job(job_id).await?;
         loop {
             *last = Some(current.clone());
             if current.done() {
                 return Ok(current);
             }
             if !current.ok() {
-                let message = match current.result() {
-                    Some(r) => match r.error_message.as_deref() {
-                        Some(m) if !m.is_empty() => m.to_string(),
-                        _ => format!("translation memory job {}", r.status.as_str()),
-                    },
-                    None => "translation memory job failed".to_string(),
-                };
                 return Err(Error::Api {
                     status: None,
-                    message,
+                    message: current.failure_message(),
                     should_retry: false,
                 });
             }
@@ -1315,19 +1467,46 @@ impl DeepLClient {
                 if left.is_zero() {
                     return Err(Error::Api {
                         status: None,
-                        message: format!(
-                            "translation memory job not done within the timeout of {timeout:?}"
-                        ),
+                        message: format!("{} not done within the timeout of {timeout:?}", J::KIND),
                         should_retry: false,
                     });
                 }
                 wait = wait.min(left);
             }
             self.sleeper.sleep(wait).await;
-            current = self
-                .get_translation_memory_job(current.job_id.as_str())
-                .await?;
+            current = self.get_job(current.id()).await?;
         }
+    }
+
+    /// Check the arguments, then create a translation memory or example
+    /// document import job at `path`.
+    async fn create_import<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        file_name: &str,
+        content_length: u64,
+        content_type: Option<&str>,
+        display_name: Option<&str>,
+        extra: &Map<String, Value>,
+    ) -> Result<T, Error> {
+        if file_name.is_empty() {
+            return Err(Error::argument("file_name must not be empty".to_string()));
+        }
+        if content_length == 0 {
+            return Err(Error::argument(
+                "content_length must be greater than 0".to_string(),
+            ));
+        }
+        let body = ImportBody {
+            source_file: ImportSourceFile {
+                file_name,
+                content_type,
+                content_length,
+            },
+            parameters: display_name.map(|display_name| ImportParameters { display_name }),
+        };
+        self.send_with_extra(Method::POST, path, &body, extra, RetryClass::Create)
+            .await
     }
 
     /// Translate the document at `input` into `target_lang` and write the
@@ -2787,15 +2966,16 @@ impl ListTranslationMemorySegments {
     }
 }
 
+/// Request body of the translation memory and example document imports.
 #[derive(Serialize)]
-struct TranslationMemoryImportBody<'a> {
-    source_file: TranslationMemorySourceFile<'a>,
+struct ImportBody<'a> {
+    source_file: ImportSourceFile<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    parameters: Option<TranslationMemoryImportParameters<'a>>,
+    parameters: Option<ImportParameters<'a>>,
 }
 
 #[derive(Serialize)]
-struct TranslationMemorySourceFile<'a> {
+struct ImportSourceFile<'a> {
     file_name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     content_type: Option<&'a str>,
@@ -2803,7 +2983,7 @@ struct TranslationMemorySourceFile<'a> {
 }
 
 #[derive(Serialize)]
-struct TranslationMemoryImportParameters<'a> {
+struct ImportParameters<'a> {
     display_name: &'a str,
 }
 
@@ -2836,32 +3016,14 @@ impl CreateTranslationMemoryImport {
 
     /// Check the arguments, then create the import job.
     pub async fn send(self) -> Result<TranslationMemoryImport, Error> {
-        if self.file_name.is_empty() {
-            return Err(Error::argument("file_name must not be empty".to_string()));
-        }
-        if self.content_length == 0 {
-            return Err(Error::argument(
-                "content_length must be greater than 0".to_string(),
-            ));
-        }
-        let body = TranslationMemoryImportBody {
-            source_file: TranslationMemorySourceFile {
-                file_name: &self.file_name,
-                content_type: self.content_type.as_deref(),
-                content_length: self.content_length,
-            },
-            parameters: self
-                .display_name
-                .as_deref()
-                .map(|display_name| TranslationMemoryImportParameters { display_name }),
-        };
         self.client
-            .send_with_extra(
-                Method::POST,
+            .create_import(
                 "/v3/translation_memories/import",
-                &body,
+                &self.file_name,
+                self.content_length,
+                self.content_type.as_deref(),
+                self.display_name.as_deref(),
                 &self.extra,
-                RetryClass::Create,
             )
             .await
     }
@@ -2896,7 +3058,12 @@ impl UploadTranslationMemoryFile {
     pub async fn send(self) -> Result<(), Error> {
         let content_type = self.content_type.as_deref().unwrap_or(TMX_CONTENT_TYPE);
         self.client
-            .upload_storage(&self.upload_url.0, self.content.into(), content_type)
+            .upload_storage(
+                &self.upload_url.0,
+                self.content.into(),
+                content_type,
+                "translation memory file",
+            )
             .await
     }
 }
@@ -2927,7 +3094,7 @@ impl WaitUntilTranslationMemoryJobDone {
     /// is cut so the call never runs past the timeout.
     pub async fn send(self) -> Result<TranslationMemoryJob, Error> {
         self.client
-            .wait_until_translation_memory_job_completed(self.job, self.timeout, &mut None)
+            .wait_until_job_completed(&self.job.0, self.timeout, &mut None)
             .await
     }
 }
@@ -3010,14 +3177,15 @@ impl ImportTranslationMemoryFromFilepath {
             let created = create.send().await?;
             let job = job_id.insert(created.job_id);
             self.client
-                .upload_storage(&created.upload_url, content.into(), content_type)
+                .upload_storage(
+                    &created.upload_url,
+                    content.into(),
+                    content_type,
+                    "translation memory file",
+                )
                 .await?;
             self.client
-                .wait_until_translation_memory_job_completed(
-                    job.as_str().into(),
-                    self.timeout,
-                    &mut last,
-                )
+                .wait_until_job_completed(job, self.timeout, &mut last)
                 .await
         }
         .await;
@@ -3068,11 +3236,7 @@ impl ExportTranslationMemoryToFilepath {
             let job = job_id.insert(created.job_id);
             let completed = self
                 .client
-                .wait_until_translation_memory_job_completed(
-                    job.as_str().into(),
-                    self.timeout,
-                    &mut last,
-                )
+                .wait_until_job_completed(job, self.timeout, &mut last)
                 .await?;
             self.client
                 .download_storage_into(download_url(&completed)?, &file)
@@ -3097,6 +3261,334 @@ fn translation_memory_job_error(
     source: Error,
 ) -> Error {
     Error::TranslationMemoryJob {
+        job_id,
+        job: job.map(Box::new),
+        source: Box::new(source),
+    }
+}
+
+/// A job polled by the shared wait loop.
+trait PolledJob: DeserializeOwned + Clone {
+    /// Names the job in error messages.
+    const KIND: &'static str;
+    /// The path the job is fetched below.
+    const PATH: &'static str;
+    fn id(&self) -> &str;
+    fn done(&self) -> bool;
+    fn ok(&self) -> bool;
+    /// The error message of a failed or expired job.
+    fn failure_message(&self) -> String;
+}
+
+macro_rules! polled_job {
+    ($job:ty, $kind:literal, $path:literal) => {
+        impl PolledJob for $job {
+            const KIND: &'static str = $kind;
+            const PATH: &'static str = $path;
+            fn id(&self) -> &str {
+                &self.job_id
+            }
+            fn done(&self) -> bool {
+                <$job>::done(self)
+            }
+            fn ok(&self) -> bool {
+                <$job>::ok(self)
+            }
+            fn failure_message(&self) -> String {
+                match self.result() {
+                    Some(r) => match r.error_message.as_deref() {
+                        Some(m) if !m.is_empty() => m.to_string(),
+                        _ => format!("{} {}", Self::KIND, r.status.as_str()),
+                    },
+                    None => format!("{} failed", Self::KIND),
+                }
+            }
+        }
+    };
+}
+
+polled_job!(
+    TranslationMemoryJob,
+    "translation memory job",
+    "/v3/translation_memories/jobs"
+);
+polled_job!(
+    ExampleDocumentJob,
+    "example document job",
+    "/v3/example_documents/jobs"
+);
+
+/// The path of an example document; an empty ID is an argument error.
+fn example_document_path(example_document: &ExampleDocumentRef) -> Result<String, Error> {
+    if example_document.0.is_empty() {
+        return Err(Error::argument(
+            "example_document must not be empty".to_string(),
+        ));
+    }
+    Ok(format!(
+        "/v3/example_documents/{}",
+        segment(&example_document.0)
+    ))
+}
+
+/// A pending request from [`DeepLClient::list_example_documents`].
+#[must_use = "nothing is sent until you call .send().await"]
+pub struct ListExampleDocuments {
+    client: DeepLClient,
+    page: Option<u32>,
+    page_size: Option<u32>,
+}
+
+impl ListExampleDocuments {
+    /// The page to return, 0-based.
+    pub fn page(mut self, page: u32) -> Self {
+        self.page = Some(page);
+        self
+    }
+
+    /// The number of example documents per page (1–100; larger values are
+    /// reduced to 100).
+    pub fn page_size(mut self, page_size: u32) -> Self {
+        self.page_size = Some(page_size);
+        self
+    }
+
+    /// Fetch the page.
+    pub async fn send(self) -> Result<Vec<ExampleDocumentInfo>, Error> {
+        let page = self.page.map(|p| p.to_string());
+        let page_size = self.page_size.map(|p| p.to_string());
+        let query: Vec<(&str, &str)> = [
+            ("page", page.as_deref()),
+            ("page_size", page_size.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| v.map(|v| (k, v)))
+        .collect();
+        let wrapper: ExampleDocumentList = self
+            .client
+            .get_json("/v3/example_documents", &query)
+            .await?;
+        Ok(wrapper.example_documents)
+    }
+}
+
+/// A pending request from [`DeepLClient::create_example_document_import`].
+#[must_use = "an import job is only created when you call .send().await"]
+pub struct CreateExampleDocumentImport {
+    client: DeepLClient,
+    file_name: String,
+    content_length: u64,
+    content_type: Option<String>,
+    display_name: Option<String>,
+    extra: Map<String, Value>,
+}
+
+impl CreateExampleDocumentImport {
+    /// The content type of the file. Not sent unless set; the extension of
+    /// `file_name`, not the content type, decides how the file is read.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// The name of the example document the import creates. The API names it
+    /// after the file unless set.
+    pub fn display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = Some(display_name.into());
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Check the arguments, then create the import job.
+    pub async fn send(self) -> Result<ExampleDocumentImport, Error> {
+        self.client
+            .create_import(
+                "/v3/example_documents/import",
+                &self.file_name,
+                self.content_length,
+                self.content_type.as_deref(),
+                self.display_name.as_deref(),
+                &self.extra,
+            )
+            .await
+    }
+}
+
+/// The content type an example document is uploaded with unless one is set.
+const OCTET_STREAM: &str = "application/octet-stream";
+
+/// A pending upload from [`DeepLClient::upload_example_document_file`].
+#[must_use = "nothing is uploaded until you call .send().await"]
+pub struct UploadExampleDocumentFile {
+    client: DeepLClient,
+    upload_url: ExampleDocumentImportRef,
+    content: Vec<u8>,
+    content_type: Option<String>,
+}
+
+impl UploadExampleDocumentFile {
+    /// The content type of the file; it should match the one declared when
+    /// the import job was created. Default: `application/octet-stream`.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// Upload the file with a `PUT`. Any 2xx answer is success.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the upload URL
+    /// is empty. An error answer of the upload URL is always [`Error::Api`]
+    /// with its status ([`should_retry`](Error::should_retry) for 429 and
+    /// 5xx), never one of the DeepL API variants such as [`Error::NotFound`].
+    pub async fn send(self) -> Result<(), Error> {
+        let content_type = self.content_type.as_deref().unwrap_or(OCTET_STREAM);
+        self.client
+            .upload_storage(
+                &self.upload_url.0,
+                self.content.into(),
+                content_type,
+                "example document file",
+            )
+            .await
+    }
+}
+
+/// A pending wait from [`DeepLClient::wait_until_example_document_job_done`].
+#[must_use = "nothing is waited for until you call .send().await"]
+pub struct WaitUntilExampleDocumentJobDone {
+    client: DeepLClient,
+    job: ExampleDocumentJobRef,
+    timeout: Option<Duration>,
+}
+
+impl WaitUntilExampleDocumentJobDone {
+    /// Limit the wait. Default: no limit. Zero checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    /// Check the status every 5 s until the job is
+    /// [`Completed`](crate::ExampleDocumentJobStatus::Completed), and return
+    /// the completed job. Any other status, including one this crate does not
+    /// know, keeps the wait going.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if the job ID is
+    /// empty, [`Error::Api`] with the job's error message if it fails or
+    /// expires, and [`Error::Api`] if the timeout expires first. The last wait
+    /// is cut so the call never runs past the timeout.
+    pub async fn send(self) -> Result<ExampleDocumentJob, Error> {
+        self.client
+            .wait_until_job_completed(&self.job.0, self.timeout, &mut None)
+            .await
+    }
+}
+
+/// A pending import from
+/// [`DeepLClient::import_example_document_from_filepath`]: create the import
+/// job, upload the file, wait until the job completes. Add options with the
+/// chainable setters, then call
+/// [`send`](ImportExampleDocumentFromFilepath::send).
+#[must_use = "nothing is imported until you call .send().await"]
+pub struct ImportExampleDocumentFromFilepath {
+    client: DeepLClient,
+    input: PathBuf,
+    content_type: Option<String>,
+    display_name: Option<String>,
+    timeout: Option<Duration>,
+    extra: Map<String, Value>,
+}
+
+impl ImportExampleDocumentFromFilepath {
+    /// The content type of the file, declared on the import and sent with the
+    /// upload. Unset: not declared, and uploaded as
+    /// `application/octet-stream`.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// The name of the example document the import creates. The API names it
+    /// after the file unless set.
+    pub fn display_name(mut self, display_name: impl Into<String>) -> Self {
+        self.display_name = Some(display_name.into());
+        self
+    }
+
+    /// Limit the wait for the job after the upload. Default: no limit. Zero
+    /// checks the status once.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    extra_body_parameters_setter!();
+
+    /// Import the file and return the completed job; its
+    /// [`result`](ExampleDocumentJob::result) carries the ID of the new
+    /// example document.
+    ///
+    /// Returns [`Error::Argument`] without sending a request if `input` does
+    /// not exist. Every other failure is an [`Error::ExampleDocumentJob`]
+    /// wrapping the cause: an `input` that cannot be read or is empty (before
+    /// any request), and any failure of the job creation, the upload or the
+    /// wait (failure status, timeout). Once the job was created, the error
+    /// carries its ID, and after the first status check the last job status,
+    /// so the import can be resumed with
+    /// [`DeepLClient::wait_until_example_document_job_done`].
+    pub async fn send(self) -> Result<ExampleDocumentJob, Error> {
+        let content = match tokio::fs::read(&self.input).await {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(missing_input(&self.input))
+            }
+            Err(e) => return Err(example_document_job_error(None, None, Error::io(e))),
+        };
+        let file_name = self
+            .input
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let content_type = self.content_type.as_deref().unwrap_or(OCTET_STREAM);
+        let mut job_id = None;
+        let mut last = None;
+        let result = async {
+            let created: ExampleDocumentImport = self
+                .client
+                .create_import(
+                    "/v3/example_documents/import",
+                    &file_name,
+                    content.len() as u64,
+                    self.content_type.as_deref(),
+                    self.display_name.as_deref(),
+                    &self.extra,
+                )
+                .await?;
+            let job = job_id.insert(created.job_id);
+            self.client
+                .upload_storage(
+                    &created.upload_url,
+                    content.into(),
+                    content_type,
+                    "example document file",
+                )
+                .await?;
+            self.client
+                .wait_until_job_completed(job, self.timeout, &mut last)
+                .await
+        }
+        .await;
+        result.map_err(|e| example_document_job_error(job_id, last, e))
+    }
+}
+
+fn example_document_job_error(
+    job_id: Option<String>,
+    job: Option<ExampleDocumentJob>,
+    source: Error,
+) -> Error {
+    Error::ExampleDocumentJob {
         job_id,
         job: job.map(Box::new),
         source: Box::new(source),

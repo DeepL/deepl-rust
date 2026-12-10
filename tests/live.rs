@@ -557,6 +557,130 @@ async fn live_translation_memory_flow() {
     outcome.expect("live translation memory flow assertions should hold");
 }
 
+const EXAMPLE_DOCUMENT_TEXT: &str = "Dear members,\n\nwelcome to our autumn newsletter. \
+This season we are opening two new community gardens and we would love your help with \
+planting, watering and sharing the harvest with our neighbours.\n";
+
+/// The ID of the example document an import job created, polling the job for
+/// up to 300 s; `None` if it fails, expires or does not finish in time.
+async fn example_document_result_id(client: &DeepLClient, job_id: &str) -> Option<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    while std::time::Instant::now() < deadline {
+        match client.get_example_document_job(job_id).await {
+            Ok(job) if job.done() => {
+                return job.result().and_then(|r| r.example_document_id.clone());
+            }
+            Ok(job) if !job.ok() => return None,
+            Ok(_) => {}
+            Err(e) => eprintln!("live example document cleanup: job poll failed: {e}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+    eprintln!("live example document cleanup: import job {job_id} not done; may leak");
+    None
+}
+
+/// One example document flow: import a text file (create the job, upload to
+/// its pre-signed URL, wait), get, list, delete.
+#[tokio::test]
+async fn live_example_document_flow() {
+    let Some(client) = live_client() else { return };
+    let name = unique_name("exampleDocument");
+    let created_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let import_job_id = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let dir = std::env::temp_dir().join(&name);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let (c, id_slot, job_slot) = (client.clone(), created_id.clone(), import_job_id.clone());
+    let input = dir.join("newsletter.txt");
+    let outcome = tokio::spawn(async move {
+        std::fs::write(&input, EXAMPLE_DOCUMENT_TEXT).unwrap();
+        let imported = c
+            .import_example_document_from_filepath(&input)
+            .display_name(&name)
+            .content_type("text/plain")
+            .timeout(std::time::Duration::from_secs(300))
+            .send()
+            .await;
+        let job = match imported {
+            Ok(job) => job,
+            Err(deepl::Error::ExampleDocumentJob { job_id, source, .. }) => {
+                *job_slot.lock().unwrap() = job_id;
+                panic!("import failed: {source}");
+            }
+            Err(e) => panic!("import failed: {e}"),
+        };
+        eprintln!("live example document import job: {}", job.job_id);
+        *job_slot.lock().unwrap() = Some(job.job_id.clone());
+        assert_eq!(job.operation, "import");
+        assert_eq!(job.display_name.as_deref(), Some(name.as_str()));
+        let id = job
+            .result()
+            .and_then(|r| r.example_document_id.clone())
+            .expect("a completed import has the example document ID");
+        *id_slot.lock().unwrap() = Some(id.clone());
+        eprintln!("live example document created: {id}");
+
+        // A new example document can be briefly invisible.
+        let mut attempt = 0;
+        let fetched = loop {
+            match c.get_example_document(id.as_str()).await {
+                Err(deepl::Error::NotFound { .. }) if attempt < 9 => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
+        assert_eq!(fetched.example_document_id, id);
+        assert_eq!(fetched.name, name);
+        assert_eq!(fetched.source_language, "en");
+
+        let mut listed = false;
+        for page in 0..20 {
+            let documents = c
+                .list_example_documents()
+                .page(page)
+                .page_size(100)
+                .send()
+                .await
+                .unwrap();
+            if documents.is_empty() {
+                break;
+            }
+            if documents.iter().any(|d| d.example_document_id == id) {
+                listed = true;
+                break;
+            }
+        }
+        assert!(listed, "the new example document is listed");
+
+        c.delete_example_document(&fetched).await.unwrap();
+        assert!(matches!(
+            c.get_example_document(&fetched).await,
+            Err(deepl::Error::NotFound { .. })
+        ));
+    })
+    .await;
+
+    // Delete by ID on every exit; deleting a deleted document succeeds. If the
+    // flow stopped before the import job reported the ID, keep polling the job
+    // (bounded) so a document it still creates is deleted.
+    let mut id = created_id.lock().unwrap().clone();
+    let job_id = import_job_id.lock().unwrap().clone();
+    if let (None, Some(job_id)) = (&id, job_id) {
+        id = example_document_result_id(&client, &job_id).await;
+    }
+    if let Some(id) = id {
+        match client.delete_example_document(id).await {
+            Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+            Err(e) => eprintln!("live example document cleanup failed: {e}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    outcome.expect("live example document flow assertions should hold");
+}
+
 #[tokio::test]
 async fn live_write_rephrase_and_correct() {
     let Some(client) = live_client() else { return };

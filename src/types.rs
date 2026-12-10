@@ -1334,6 +1334,209 @@ impl From<TranslationMemoryJobWire> for TranslationMemoryJob {
     }
 }
 
+/// An example document's metadata, as returned by
+/// [`get_example_document`](crate::DeepLClient::get_example_document) and
+/// [`list_example_documents`](crate::DeepLClient::list_example_documents).
+/// The content of an example document cannot be read back.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct ExampleDocumentInfo {
+    /// The example document ID.
+    pub example_document_id: String,
+    /// The human-readable name.
+    pub name: String,
+    /// The language of the document, detected during import; it applies to
+    /// translations into this language.
+    pub source_language: String,
+    /// When the example document was created.
+    pub creation_time: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ExampleDocumentList {
+    pub example_documents: Vec<ExampleDocumentInfo>,
+}
+
+/// A created example document import job, as returned by
+/// [`create_example_document_import`](crate::DeepLClient::create_example_document_import).
+/// Upload the file to `upload_url`, then poll the job.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct ExampleDocumentImport {
+    /// The import job ID.
+    pub job_id: String,
+    /// The pre-signed storage URL to `PUT` the file to. Send no DeepL
+    /// `Authorization` header to it.
+    pub upload_url: String,
+    /// When `upload_url` stops accepting the upload.
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+open_enum! {
+    /// The state of an example document import job.
+    pub enum ExampleDocumentJobStatus {
+        /// The job exists, but its file has not been uploaded yet.
+        AwaitingInput => "awaiting_input",
+        /// The file was received and is being processed.
+        Processing => "processing",
+        /// The job finished successfully.
+        Completed => "completed",
+        /// The job failed; see [`ExampleDocumentJobResult::error_message`].
+        Failed => "failed",
+        /// The upload URL expired before a file was uploaded; create a new
+        /// job.
+        Expired => "expired",
+    }
+}
+
+/// The status of an example document import job and, once it finishes, its
+/// output. The API's nested `status_metadata` and `error` objects are
+/// flattened into `required_action` and `error_message`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "ExampleDocumentJobResultWire")]
+#[non_exhaustive]
+pub struct ExampleDocumentJobResult {
+    /// The job's state.
+    pub status: ExampleDocumentJobStatus,
+    /// What the job is waiting for, when it needs the caller to act.
+    pub required_action: Option<String>,
+    /// Why the job failed.
+    pub error_message: Option<String>,
+    /// The ID of the created example document (completed jobs).
+    pub example_document_id: Option<String>,
+    /// How many passages of the document were not stored (completed jobs). A
+    /// non-zero value does not mean the import failed.
+    pub skipped_chunk_count: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct ExampleDocumentJobResultWire {
+    status: ExampleDocumentJobStatus,
+    #[serde(default)]
+    status_metadata: Option<StatusMetadataWire>,
+    #[serde(default)]
+    error: Option<ErrorWire>,
+    #[serde(default)]
+    example_document_id: Option<String>,
+    #[serde(default)]
+    skipped_chunk_count: Option<u64>,
+}
+
+impl From<ExampleDocumentJobResultWire> for ExampleDocumentJobResult {
+    fn from(w: ExampleDocumentJobResultWire) -> Self {
+        Self {
+            status: w.status,
+            required_action: w.status_metadata.and_then(|m| m.required_action),
+            error_message: w.error.and_then(|e| e.message),
+            example_document_id: w.example_document_id,
+            skipped_chunk_count: w.skipped_chunk_count,
+        }
+    }
+}
+
+/// An example document import job, as returned by
+/// [`get_example_document_job`](crate::DeepLClient::get_example_document_job).
+/// The API's nested `parameters` and `source_file` objects are flattened.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "ExampleDocumentJobWire")]
+#[non_exhaustive]
+pub struct ExampleDocumentJob {
+    /// The job ID.
+    pub job_id: String,
+    /// `"import"`.
+    pub operation: String,
+    /// The product the job belongs to (`"example_document"`).
+    pub product: String,
+    /// The job's outcome; the API returns exactly one entry. See
+    /// [`result`](Self::result).
+    pub results: Vec<ExampleDocumentJobResult>,
+    /// When the job was created.
+    pub creation_time: DateTime<Utc>,
+    /// When the job last changed state.
+    pub updated_time: DateTime<Utc>,
+    /// The name given to the imported example document.
+    pub display_name: Option<String>,
+    /// The content type declared for the imported file; empty if none was
+    /// declared.
+    pub source_content_type: Option<String>,
+    /// The size in bytes declared for the imported file.
+    pub source_content_length: Option<u64>,
+}
+
+impl ExampleDocumentJob {
+    /// The entry of [`results`](Self::results), if any.
+    #[must_use]
+    pub fn result(&self) -> Option<&ExampleDocumentJobResult> {
+        self.results.first()
+    }
+
+    /// The status of [`result`](Self::result), if any.
+    #[must_use]
+    pub fn status(&self) -> Option<&ExampleDocumentJobStatus> {
+        self.result().map(|r| &r.status)
+    }
+
+    /// Whether the job has not failed: true unless the status is
+    /// [`Failed`](ExampleDocumentJobStatus::Failed) or
+    /// [`Expired`](ExampleDocumentJobStatus::Expired), so also while it is
+    /// awaiting input or processing.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        !matches!(
+            self.status(),
+            Some(ExampleDocumentJobStatus::Failed | ExampleDocumentJobStatus::Expired)
+        )
+    }
+
+    /// Whether the job succeeded: the status is
+    /// [`Completed`](ExampleDocumentJobStatus::Completed).
+    #[must_use]
+    pub fn done(&self) -> bool {
+        self.status() == Some(&ExampleDocumentJobStatus::Completed)
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct ExampleDocumentJobParameters {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ExampleDocumentJobWire {
+    job_id: String,
+    operation: String,
+    product: String,
+    results: Vec<ExampleDocumentJobResult>,
+    creation_time: DateTime<Utc>,
+    updated_time: DateTime<Utc>,
+    #[serde(default)]
+    parameters: Option<ExampleDocumentJobParameters>,
+    #[serde(default)]
+    source_file: Option<SourceFileWire>,
+}
+
+impl From<ExampleDocumentJobWire> for ExampleDocumentJob {
+    fn from(w: ExampleDocumentJobWire) -> Self {
+        let (source_content_type, source_content_length) = match w.source_file {
+            Some(f) => (f.content_type, f.content_length),
+            None => (None, None),
+        };
+        Self {
+            job_id: w.job_id,
+            operation: w.operation,
+            product: w.product,
+            results: w.results,
+            creation_time: w.creation_time,
+            updated_time: w.updated_time,
+            display_name: w.parameters.unwrap_or_default().display_name,
+            source_content_type,
+            source_content_length,
+        }
+    }
+}
+
 /// Identifies an in-progress document translation. Both fields are needed to
 /// poll status or download the result; the key is returned only once (at
 /// upload), so it is retained in [`crate::Error::DocumentTranslation`] on failure for
@@ -1626,9 +1829,26 @@ resource_ref! {
 }
 
 resource_ref! {
-    /// An example document, by ID. Options that take one accept
-    /// `impl Into<ExampleDocumentRef>`.
+    /// An example document, by ID or as an [`ExampleDocumentInfo`]. Methods
+    /// and options that take one accept `impl Into<ExampleDocumentRef>`.
     pub struct ExampleDocumentRef;
+    ExampleDocumentInfo => example_document_id
+}
+
+resource_ref! {
+    /// An example document import job, by ID or as an
+    /// [`ExampleDocumentJob`]. Methods that take one accept
+    /// `impl Into<ExampleDocumentJobRef>`.
+    pub struct ExampleDocumentJobRef;
+    ExampleDocumentJob => job_id
+}
+
+resource_ref! {
+    /// The upload URL of an example document import, as the URL or as an
+    /// [`ExampleDocumentImport`]. Methods that take one accept
+    /// `impl Into<ExampleDocumentImportRef>`.
+    pub struct ExampleDocumentImportRef;
+    ExampleDocumentImport => upload_url
 }
 
 resource_ref! {

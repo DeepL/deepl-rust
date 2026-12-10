@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `TextResult::customizations` (`TextResultCustomizations`): the applied
   glossaries, the skipped translation memories (`SkippedTranslationMemory`)
   and whether the translation memory search was capped.
+- Example documents: `list_example_documents`, `get_example_document`,
+  `delete_example_document`, `create_example_document_import`,
+  `upload_example_document_file`, `get_example_document_job`,
+  `wait_until_example_document_job_done` and the file helper
+  `import_example_document_from_filepath`, with the types
+  `ExampleDocumentInfo`, `ExampleDocumentImport`, `ExampleDocumentJob`,
+  `ExampleDocumentJobResult`, `ExampleDocumentJobStatus`,
+  `ExampleDocumentJobRef` and `ExampleDocumentImportRef`, and the error
+  variant `Error::ExampleDocumentJob`. `ExampleDocumentRef` now also converts
+  from `&ExampleDocumentInfo`.
 
 ### Deprecated
 - `TranslateText::glossary`, `glossary_ids`, `style_rule`,

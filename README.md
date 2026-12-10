@@ -20,7 +20,8 @@ new features may be added to the library after they're added to the API.
 - **Document translation** — upload, poll, and download, streamed with bounded memory
 - **Multilingual glossaries** (v3)
 - **Write** (rephrase and correct), style rules, style profiles, spoken
-  terms, and translation memories (metadata, segments, TMX import and export)
+  terms, translation memories (metadata, segments, TMX import and export)
+  and example documents (import, metadata)
 - **Languages and usage** lookup
 - **Admin API** — developer keys and usage analytics, with `DeepLAdminClient`
 - **Free/Pro endpoint auto-detection**, automatic retries with exponential
@@ -137,7 +138,8 @@ let result = client
     each a translation memory (ID or `TranslationMemoryInfo`) with an optional
     `threshold(..)`. One threshold applies to all: set it on the first entry
     or give every entry the same value.
-  - `example_document_ids(..)`: example documents, by ID.
+  - `example_document_ids(..)`: example documents, as IDs or
+    `ExampleDocumentInfo`s.
   - `on_no_match(..)`: `OnNoMatch::Fail` (the API default) rejects a text
     whose language pair a glossary does not cover; `OnNoMatch::Skip`
     translates it without that glossary.
@@ -751,6 +753,78 @@ translation memory ID or job ID, `create_translation_memory_import` for an
 empty file name or a `content_length` of 0, and
 `upload_translation_memory_file` for an empty upload URL.
 
+### Example documents
+
+An example document is a document whose style, tone and terminology
+translations adapt to; pass it to text translation with
+`TranslationCustomizations::example_document_ids(..)`. An example document is
+created by importing a file as a background job; its content cannot be read
+back. The extension of the file name decides how the file is read (`txt`,
+`docx`, `pptx`, `xlsx`, `htm`/`html`, `md`, `srt`, `xlf`/`xliff`, `pdf`), and
+the API detects the document's language during the import.
+
+```rust
+use std::time::Duration;
+
+// Import: create the job, upload the file, wait until the job completes.
+let job = client
+    .import_example_document_from_filepath("newsletter.docx")
+    .display_name("Member newsletter")
+    .timeout(Duration::from_secs(300))
+    .send()
+    .await?;
+let id = job.result().and_then(|r| r.example_document_id.clone());
+
+let documents = client.list_example_documents().page_size(100).send().await?;
+for document in &documents {
+    println!("{}: {} ({})", document.example_document_id, document.name, document.source_language);
+}
+client.delete_example_document(&documents[0]).await?;
+```
+
+Methods take the example document as its ID or an `ExampleDocumentInfo`, and
+the job as its ID or an `ExampleDocumentJob`.
+
+| Method | Returns |
+|---|---|
+| `list_example_documents()` with `page(..)` (0-based) and `page_size(..)`; newest first, the API defaults to page 0, 10 items | `Vec<ExampleDocumentInfo>` |
+| `get_example_document(example_document)` | `ExampleDocumentInfo` |
+| `delete_example_document(example_document)` | `()` |
+| `create_example_document_import(file_name, content_length)` with `content_type(..)` (not sent unless set) and `display_name(..)` (the API names the document after the file unless set) | `ExampleDocumentImport` |
+| `get_example_document_job(job)` | `ExampleDocumentJob` |
+| `upload_example_document_file(example_document_import, content)` with `content_type(..)` (default `application/octet-stream`); the import is an `ExampleDocumentImport` or its upload URL | `()` |
+| `wait_until_example_document_job_done(job)` with `timeout(..)` | the completed `ExampleDocumentJob` |
+| `import_example_document_from_filepath(input)` with `display_name(..)`, `content_type(..)`, `timeout(..)` and `extra_body_parameters(..)` | the completed `ExampleDocumentJob` |
+
+They behave like their translation memory siblings: the list method,
+`create_example_document_import`, the upload, the wait and the file helper
+return builders; the import request is retried only when it was not sent;
+the wait checks the job status every 5 s, and a failed or expired job or a
+timeout is `Error::Api`; the upload URL is a pre-signed storage URL that gets
+no `Authorization` header. `create_example_document_import` returns
+`Error::QuotaExceeded` when the account has reached its example document
+limit (an import still awaiting its upload counts until it expires).
+
+`import_example_document_from_filepath` returns `Error::Argument` if the
+input file does not exist. Every other failure is an
+`Error::ExampleDocumentJob { job_id, job, source, .. }` wrapping the cause,
+with the job ID and the last status fetched, so the job can be resumed with
+`wait_until_example_document_job_done`. The `content_type(..)` it is given is
+declared on the import and sent with the upload; unset, none is declared and
+the file is uploaded as `application/octet-stream`.
+
+An `ExampleDocumentJob` flattens the API's nested objects into
+`display_name`, `source_content_type` and `source_content_length`.
+`result()` is its single result, with the new `example_document_id` and
+`skipped_chunk_count` (passages not stored; non-zero is not a failure), and
+`status()` that result's `ExampleDocumentJobStatus`; `done()` is true once
+the job completed, `ok()` is false once it failed or expired.
+
+Each method returns `Error::Argument` without sending a request for an empty
+example document ID or job ID, `create_example_document_import` for an empty
+file name or a `content_length` of 0, and `upload_example_document_file` for
+an empty upload URL.
+
 ### Admin API
 
 `DeepLAdminClient` manages the developer keys of your organization and reads
@@ -876,7 +950,7 @@ that does not parse, or fewer results than texts sent) has no status:
 
 The enum and its struct variants are `#[non_exhaustive]`: match variants
 with `..` (`Error::NotFound { message, .. }`) and add a wildcard arm.
-`Error::Connection`, `Error::Io` and the two wrapping variants return their
+`Error::Connection`, `Error::Io` and the wrapping variants return their
 cause from `std::error::Error::source()` and do not repeat it in their own
 message: `{e}` prints `document translation failed` or `connection failure`. To print the whole chain,
 use an error reporter (`{:#}` with `anyhow`) or walk `source()`. The source of
@@ -888,14 +962,15 @@ in a minor release, so downcasting it is not supported.
 | `Error::Authorization { status, message, .. }` | 401 or 403: the auth key is invalid or not allowed |
 | `Error::NotFound { message, .. }` | 404 |
 | `Error::TooManyRequests { message, .. }` | 429, after all retries |
-| `Error::QuotaExceeded { message, .. }` | 456: character or document quota exceeded |
-| `Error::Api { status, message, should_retry, .. }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation or translation memory job) |
+| `Error::QuotaExceeded { message, .. }` | 456: character or document quota exceeded, or the example document limit reached |
+| `Error::Api { status, message, should_retry, .. }` | 400, any other status, a successful response that does not parse or lacks results (`status: None`), or a failure the API reports in a response body (a failed document translation, translation memory job or example document job) |
 | `Error::Connection { message, should_retry, source, .. }` | no HTTP response: DNS, connect, TLS, proxy, timeout, reset |
 | `Error::Argument { message, .. }` | an invalid argument, raised before any request |
-| `Error::Io { source, .. }` | local file read/write failure (document and translation memory file APIs) |
+| `Error::Io { source, .. }` | local file read/write failure (document, translation memory and example document file APIs) |
 | `Error::DocumentNotReady { message, .. }` | 503 on a document download: the translation is not done |
 | `Error::DocumentTranslation { handle, source, .. }` | any failure of `translate_document`; the handle is kept once the document was uploaded |
 | `Error::TranslationMemoryJob { job_id, job, source, .. }` | any failure of `import_translation_memory_from_filepath` (except a missing input file) or `export_translation_memory_to_filepath`; the job ID is kept once the job was created |
+| `Error::ExampleDocumentJob { job_id, job, source, .. }` | any failure of `import_example_document_from_filepath` (except a missing input file); the job ID is kept once the job was created |
 
 ### Configuration
 

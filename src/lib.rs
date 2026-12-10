@@ -2,8 +2,9 @@
 //!
 //! [`DeepLClient`] covers text translation, document translation, multilingual
 //! glossaries, text improvement (rephrase and correct), languages and usage,
-//! style rules, style profiles, spoken terms and translation memories
-//! (including TMX file import and export). [`DeepLAdminClient`] covers the
+//! style rules, style profiles, spoken terms, translation memories
+//! (including TMX file import and export) and example documents.
+//! [`DeepLAdminClient`] covers the
 //! Admin API: developer keys and usage analytics.
 //!
 //! ```no_run
@@ -32,13 +33,14 @@ pub use auth::is_free_account_auth_key;
 /// The `chrono` version whose date types appear in this crate's API.
 pub use chrono;
 pub use client::{
-    CorrectText, CreateDeveloperKey, CreateMultilingualGlossary, CreateMultilingualGlossaryFromCsv,
-    CreateSpokenTerms, CreateStyleProfile, CreateStyleRule, CreateStyleRuleCustomInstruction,
-    CreateTranslationMemoryImport, CustomInstructionInput, DeactivateDeveloperKey,
-    DeepLAdminClient, DeepLAdminClientBuilder, DeepLClient, DeepLClientBuilder,
-    ExportTranslationMemoryToFilepath, GetAllStyleRules, GetCustomTagUsageAnalytics,
-    GetLanguagePairUsageAnalytics, GetLanguagesForResource, GetUsageAnalytics,
-    ImportTranslationMemoryFromFilepath, ListStyleProfiles, ListTranslationMemories,
+    CorrectText, CreateDeveloperKey, CreateExampleDocumentImport, CreateMultilingualGlossary,
+    CreateMultilingualGlossaryFromCsv, CreateSpokenTerms, CreateStyleProfile, CreateStyleRule,
+    CreateStyleRuleCustomInstruction, CreateTranslationMemoryImport, CustomInstructionInput,
+    DeactivateDeveloperKey, DeepLAdminClient, DeepLAdminClientBuilder, DeepLClient,
+    DeepLClientBuilder, ExportTranslationMemoryToFilepath, GetAllStyleRules,
+    GetCustomTagUsageAnalytics, GetLanguagePairUsageAnalytics, GetLanguagesForResource,
+    GetUsageAnalytics, ImportExampleDocumentFromFilepath, ImportTranslationMemoryFromFilepath,
+    ListExampleDocuments, ListStyleProfiles, ListTranslationMemories,
     ListTranslationMemorySegments, RenameDeveloperKey, RephraseText,
     ReplaceMultilingualGlossaryDictionary, ReplaceMultilingualGlossaryDictionaryFromCsv,
     ReplaceSpokenTermsList, SetDeveloperKeyUsageLimits, TranslateDocument, TranslateDocumentUpload,
@@ -46,7 +48,8 @@ pub use client::{
     UpdateMultilingualGlossaryDictionary, UpdateMultilingualGlossaryDictionaryFromCsv,
     UpdateMultilingualGlossaryName, UpdateSpokenTerms, UpdateStyleProfile,
     UpdateStyleRuleConfiguredRules, UpdateStyleRuleCustomInstruction, UpdateStyleRuleName,
-    UploadTranslationMemoryFile, WaitUntilTranslationMemoryJobDone,
+    UploadExampleDocumentFile, UploadTranslationMemoryFile, WaitUntilExampleDocumentJobDone,
+    WaitUntilTranslationMemoryJobDone,
 };
 pub use error::Error;
 pub use retry::{Sleeper, TokioSleeper};
@@ -55,20 +58,22 @@ pub use types::{
     CustomInstruction, CustomInstructionRef, CustomTagUsage, CustomTagUsageAggregateBy,
     CustomTagUsageBreakdown, CustomTagUsageReport, DeveloperKey, DeveloperKeyRef,
     DeveloperKeyUsageLimits, DeveloperKeyUsageLimitsUpdate, DocumentHandle, DocumentStatus,
-    DocumentStatusCode, ExampleDocumentRef, Formality, GlossaryEntries, GlossaryLanguagePair,
-    KeyUsage, Language, LanguageFeature, LanguageInclude, LanguagePairUsage,
-    LanguagePairUsageGroupBy, LanguagePairUsageReport, LanguageResource, LanguageResourceName,
-    LanguageSupport, ModelType, MultilingualGlossaryDictionaryEntries,
-    MultilingualGlossaryDictionaryInfo, MultilingualGlossaryInfo, MultilingualGlossaryRef,
-    OnNoMatch, ResourceFeature, SentenceSplittingMode, SkippedTranslationMemory, SpokenTerms,
-    SpokenTermsEntries, SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileRef,
-    StyleRuleInfo, StyleRuleRef, TagHandlingMode, TagHandlingVersion, TextResult,
-    TextResultCustomizations, TranslationCustomizations, TranslationMemoryCustomization,
-    TranslationMemoryExport, TranslationMemoryImport, TranslationMemoryImportRef,
-    TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobRef,
-    TranslationMemoryJobResult, TranslationMemoryJobStatus, TranslationMemoryRef,
-    TranslationMemorySegment, TranslationMemorySegments, TranslationMemoryTargetSegment,
-    UnknownValue, Usage, UsageDetail, UsageProduct, WriteResult, WritingStyle, WritingTone,
+    DocumentStatusCode, ExampleDocumentImport, ExampleDocumentImportRef, ExampleDocumentInfo,
+    ExampleDocumentJob, ExampleDocumentJobRef, ExampleDocumentJobResult, ExampleDocumentJobStatus,
+    ExampleDocumentRef, Formality, GlossaryEntries, GlossaryLanguagePair, KeyUsage, Language,
+    LanguageFeature, LanguageInclude, LanguagePairUsage, LanguagePairUsageGroupBy,
+    LanguagePairUsageReport, LanguageResource, LanguageResourceName, LanguageSupport, ModelType,
+    MultilingualGlossaryDictionaryEntries, MultilingualGlossaryDictionaryInfo,
+    MultilingualGlossaryInfo, MultilingualGlossaryRef, OnNoMatch, ResourceFeature,
+    SentenceSplittingMode, SkippedTranslationMemory, SpokenTerms, SpokenTermsEntries,
+    SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileRef, StyleRuleInfo, StyleRuleRef,
+    TagHandlingMode, TagHandlingVersion, TextResult, TextResultCustomizations,
+    TranslationCustomizations, TranslationMemoryCustomization, TranslationMemoryExport,
+    TranslationMemoryImport, TranslationMemoryImportRef, TranslationMemoryInfo,
+    TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryJobResult,
+    TranslationMemoryJobStatus, TranslationMemoryRef, TranslationMemorySegment,
+    TranslationMemorySegments, TranslationMemoryTargetSegment, UnknownValue, Usage, UsageDetail,
+    UsageProduct, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.
