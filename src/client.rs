@@ -23,11 +23,11 @@ use crate::types::{
     SentenceSplittingMode, SpokenTerms, SpokenTermsCollectionList, SpokenTermsEntries,
     SpokenTermsEntriesWire, SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileList,
     StyleProfileRef, StyleRuleInfo, StyleRuleList, StyleRuleRef, TagHandlingMode,
-    TagHandlingVersion, TextResult, TranslateResponse, TranslationMemoryExport,
-    TranslationMemoryExportWire, TranslationMemoryImport, TranslationMemoryImportRef,
-    TranslationMemoryInfo, TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryList,
-    TranslationMemoryRef, TranslationMemorySegments, Usage, WriteResponse, WriteResult,
-    WritingStyle, WritingTone,
+    TagHandlingVersion, TextResult, TranslateResponse, TranslationCustomizations,
+    TranslationMemoryExport, TranslationMemoryExportWire, TranslationMemoryImport,
+    TranslationMemoryImportRef, TranslationMemoryInfo, TranslationMemoryJob,
+    TranslationMemoryJobRef, TranslationMemoryList, TranslationMemoryRef,
+    TranslationMemorySegments, Usage, WriteResponse, WriteResult, WritingStyle, WritingTone,
 };
 
 pub use admin::{
@@ -1778,6 +1778,9 @@ impl<R> TranslateText<R> {
                 translation_memory_threshold: None,
                 custom_instructions: Vec::new(),
                 show_billed_characters: true,
+                customizations: None,
+                glossary_ids_set: false,
+                custom_instructions_set: false,
             },
             extra: Map::new(),
             output: PhantomData,
@@ -1831,6 +1834,10 @@ impl<R> TranslateText<R> {
     /// Use a glossary, by ID or as a [`MultilingualGlossaryInfo`]. Requires
     /// [`source_lang`](Self::source_lang). Cannot be combined with
     /// [`glossary_ids`](Self::glossary_ids).
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn glossary(mut self, glossary: impl Into<MultilingualGlossaryRef>) -> Self {
         self.req.glossary_id = Some(glossary.into().0);
         self
@@ -1839,21 +1846,31 @@ impl<R> TranslateText<R> {
     /// Use up to five glossaries, by ID or as [`MultilingualGlossaryInfo`] values. Requires
     /// [`source_lang`](Self::source_lang). Cannot be combined with
     /// [`glossary`](Self::glossary).
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
         mut self,
         glossaries: impl IntoIterator<Item = G>,
     ) -> Self {
         self.req.glossary_ids = glossaries.into_iter().map(|g| g.into().0).collect();
+        self.req.glossary_ids_set = true;
         self
     }
 
     /// Apply a style rule list, by ID or as a [`StyleRuleInfo`].
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
         self.req.style_id = Some(style_rule.into().0);
         self
     }
 
-    /// Apply a style profile, by ID.
+    /// Apply a style profile, by ID. Cannot be combined with
+    /// [`customizations`](Self::customizations).
     pub fn style_profile(mut self, style_profile: impl Into<StyleProfileRef>) -> Self {
         self.req.style_profile_id = Some(style_profile.into().0);
         self
@@ -1872,6 +1889,10 @@ impl<R> TranslateText<R> {
     }
 
     /// Use a translation memory, by ID or as a [`TranslationMemoryInfo`].
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn translation_memory(
         mut self,
         translation_memory: impl Into<TranslationMemoryRef>,
@@ -1882,6 +1903,10 @@ impl<R> TranslateText<R> {
 
     /// Minimum match percentage (0–100) for a translation-memory segment to
     /// apply. Requires [`translation_memory`](Self::translation_memory).
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
         self.req.translation_memory_threshold = Some(threshold);
         self
@@ -1889,12 +1914,27 @@ impl<R> TranslateText<R> {
 
     /// Up to ten natural-language instructions that customize the translation
     /// (next-gen models only).
+    #[deprecated(
+        since = "2.1.0",
+        note = "use `customizations` instead; removed in the next major version"
+    )]
     pub fn custom_instructions<I, S>(mut self, instructions: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
         self.req.custom_instructions = instructions.into_iter().map(Into::into).collect();
+        self.req.custom_instructions_set = true;
+        self
+    }
+
+    /// Customize the translation with glossaries, a style rule list, custom
+    /// instructions, translation memories and example documents. Cannot be
+    /// combined with the deprecated flat options (`glossary`, `glossary_ids`,
+    /// `style_rule`, `translation_memory`, `translation_memory_threshold`,
+    /// `custom_instructions`) or with [`style_profile`](Self::style_profile).
+    pub fn customizations(mut self, customizations: TranslationCustomizations) -> Self {
+        self.req.customizations = Some(customizations);
         self
     }
 
@@ -1959,9 +1999,12 @@ impl TranslateText<TextResult> {
     ///
     /// Returns [`Error::Argument`], without sending a request, if the text,
     /// `target_lang` or `source_lang` is empty, if both `glossary` and
-    /// `glossary_ids` are set or `glossary_ids` has more than five entries, or
+    /// `glossary_ids` are set or `glossary_ids` has more than five entries,
     /// if `translation_memory_threshold` is set without `translation_memory`
-    /// or is above 100.
+    /// or is above 100, or if `customizations` is set together with
+    /// `glossary`, `glossary_ids`, `style_rule`, `style_profile`,
+    /// `translation_memory`, `translation_memory_threshold` or
+    /// `custom_instructions`.
     pub async fn send(self) -> Result<TextResult, Error> {
         self.send_request()
             .await?
@@ -1980,9 +2023,12 @@ impl TranslateText<Vec<TextResult>> {
     ///
     /// Returns [`Error::Argument`], without sending a request, if a text,
     /// `target_lang` or `source_lang` is empty, if both `glossary` and
-    /// `glossary_ids` are set or `glossary_ids` has more than five entries, or
+    /// `glossary_ids` are set or `glossary_ids` has more than five entries,
     /// if `translation_memory_threshold` is set without `translation_memory`
-    /// or is above 100.
+    /// or is above 100, or if `customizations` is set together with
+    /// `glossary`, `glossary_ids`, `style_rule`, `style_profile`,
+    /// `translation_memory`, `translation_memory_threshold` or
+    /// `custom_instructions`.
     pub async fn send(self) -> Result<Vec<TextResult>, Error> {
         self.send_request().await
     }
@@ -3319,6 +3365,26 @@ struct TranslateRequest {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     custom_instructions: Vec<String>,
     show_billed_characters: bool,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_customizations"
+    )]
+    customizations: Option<TranslationCustomizations>,
+    // "Set" for the customizations conflict check, even when empty (and so not sent).
+    #[serde(skip)]
+    glossary_ids_set: bool,
+    #[serde(skip)]
+    custom_instructions_set: bool,
+}
+
+fn serialize_customizations<S: serde::Serializer>(
+    customizations: &Option<TranslationCustomizations>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    customizations
+        .as_ref()
+        .map(TranslationCustomizations::wire)
+        .serialize(serializer)
 }
 
 impl TranslateRequest {
@@ -3332,6 +3398,25 @@ impl TranslateRequest {
         }
         if self.source_lang.as_deref() == Some("") {
             return argument("source_lang must not be empty");
+        }
+        if self.customizations.is_some() {
+            let flat_options = [
+                ("glossary", self.glossary_id.is_some()),
+                ("glossary_ids", self.glossary_ids_set),
+                ("style_rule", self.style_id.is_some()),
+                ("style_profile", self.style_profile_id.is_some()),
+                ("translation_memory", self.translation_memory_id.is_some()),
+                (
+                    "translation_memory_threshold",
+                    self.translation_memory_threshold.is_some(),
+                ),
+                ("custom_instructions", self.custom_instructions_set),
+            ];
+            if let Some((setter, _)) = flat_options.iter().find(|(_, set)| *set) {
+                return Err(Error::argument(format!(
+                    "Specify either {setter} or customizations, not both."
+                )));
+            }
         }
         if self.glossary_id.is_some() && !self.glossary_ids.is_empty() {
             return argument("glossary and glossary_ids cannot be used together");

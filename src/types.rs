@@ -189,6 +189,208 @@ pub struct TextResult {
     /// set `tag_handling`.
     #[serde(default)]
     pub tag_handling_version: Option<TagHandlingVersion>,
+    /// How the request's customizations applied to this text. Present only
+    /// when the request triggers it, e.g. `on_no_match` with a glossary or
+    /// several translation memories.
+    #[serde(default)]
+    pub customizations: Option<TextResultCustomizations>,
+}
+
+/// The per-text `customizations` object of a translation result
+/// ([`TextResult::customizations`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct TextResultCustomizations {
+    /// The glossaries applied to this text; empty when every glossary was
+    /// skipped. Returned when the request sets `on_no_match` with a glossary.
+    #[serde(default)]
+    pub glossary_ids: Option<Vec<String>>,
+    /// The translation memories left out for this text, when the request
+    /// lists several.
+    #[serde(default)]
+    pub skipped_translation_memories: Option<Vec<SkippedTranslationMemory>>,
+    /// Whether the translation memories were too large to search in full.
+    #[serde(default)]
+    pub translation_memory_search_capped: Option<bool>,
+}
+
+/// A translation memory left out of a translation
+/// ([`TextResultCustomizations::skipped_translation_memories`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct SkippedTranslationMemory {
+    /// The ID of the skipped translation memory.
+    #[serde(default)]
+    pub translation_memory_id: Option<String>,
+    /// Why it was skipped, e.g. `not_found` or `language_pair_not_supported`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+open_enum! {
+    /// What happens to a text when a glossary in
+    /// [`TranslationCustomizations::glossary_ids`] has no dictionary for its
+    /// language pair (the `on_no_match` customization). Applies to glossaries
+    /// only.
+    pub enum OnNoMatch {
+        /// Reject the request (the API default).
+        Fail => "fail",
+        /// Translate the text without that glossary.
+        Skip => "skip",
+    }
+}
+
+/// The customizations of a text translation (the `customizations` option of
+/// [`TranslateText`](crate::TranslateText)). Only the fields you set are
+/// sent; field limits are checked by the API.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct TranslationCustomizations {
+    glossary_ids: Option<Vec<String>>,
+    style_rule_id: Option<String>,
+    custom_instructions: Option<Vec<String>>,
+    translation_memories: Option<Vec<TranslationMemoryCustomization>>,
+    example_document_ids: Option<Vec<String>>,
+    on_no_match: Option<OnNoMatch>,
+}
+
+/// Wire form of [`TranslationCustomizations`], kept out of the public API.
+#[derive(Serialize)]
+pub(crate) struct TranslationCustomizationsWire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glossary_ids: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    style_rule_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    custom_instructions: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    translation_memories: Option<Vec<TranslationMemoryWire<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    example_document_ids: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_no_match: Option<&'a OnNoMatch>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TranslationMemoryWire<'a> {
+    id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    threshold: Option<u8>,
+}
+
+impl TranslationCustomizations {
+    pub(crate) fn wire(&self) -> TranslationCustomizationsWire<'_> {
+        TranslationCustomizationsWire {
+            glossary_ids: self.glossary_ids.as_deref(),
+            style_rule_id: self.style_rule_id.as_deref(),
+            custom_instructions: self.custom_instructions.as_deref(),
+            translation_memories: self.translation_memories.as_ref().map(|memories| {
+                memories
+                    .iter()
+                    .map(|m| TranslationMemoryWire {
+                        id: &m.id,
+                        threshold: m.threshold,
+                    })
+                    .collect()
+            }),
+            example_document_ids: self.example_document_ids.as_deref(),
+            on_no_match: self.on_no_match.as_ref(),
+        }
+    }
+}
+
+impl TranslationCustomizations {
+    /// Customizations with nothing set; sent as `{}`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Use up to five glossaries, by ID or as [`MultilingualGlossaryInfo`]
+    /// values.
+    #[must_use]
+    pub fn glossary_ids<G: Into<MultilingualGlossaryRef>>(
+        mut self,
+        glossaries: impl IntoIterator<Item = G>,
+    ) -> Self {
+        self.glossary_ids = Some(glossaries.into_iter().map(|g| g.into().0).collect());
+        self
+    }
+
+    /// Apply a style rule list, by ID or as a [`StyleRuleInfo`].
+    #[must_use]
+    pub fn style_rule(mut self, style_rule: impl Into<StyleRuleRef>) -> Self {
+        self.style_rule_id = Some(style_rule.into().0);
+        self
+    }
+
+    /// Up to ten natural-language instructions that customize the
+    /// translation.
+    #[must_use]
+    pub fn custom_instructions<S: Into<String>>(
+        mut self,
+        instructions: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.custom_instructions = Some(instructions.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Use up to five translation memories; the API applies the best match
+    /// across all of them. One threshold applies to all: set it on the first
+    /// entry or give every entry the same value.
+    #[must_use]
+    pub fn translation_memories(
+        mut self,
+        translation_memories: impl IntoIterator<Item = TranslationMemoryCustomization>,
+    ) -> Self {
+        self.translation_memories = Some(translation_memories.into_iter().collect());
+        self
+    }
+
+    /// Use example documents, by ID.
+    #[must_use]
+    pub fn example_document_ids<E: Into<ExampleDocumentRef>>(
+        mut self,
+        example_documents: impl IntoIterator<Item = E>,
+    ) -> Self {
+        self.example_document_ids =
+            Some(example_documents.into_iter().map(|e| e.into().0).collect());
+        self
+    }
+
+    /// What happens when a glossary has no dictionary for the language pair.
+    #[must_use]
+    pub fn on_no_match(mut self, on_no_match: impl Into<OnNoMatch>) -> Self {
+        self.on_no_match = Some(on_no_match.into());
+        self
+    }
+}
+
+/// A translation memory entry of
+/// [`TranslationCustomizations::translation_memories`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct TranslationMemoryCustomization {
+    id: String,
+    threshold: Option<u8>,
+}
+
+impl TranslationMemoryCustomization {
+    /// Use a translation memory, by ID or as a [`TranslationMemoryInfo`].
+    #[must_use]
+    pub fn new(translation_memory: impl Into<TranslationMemoryRef>) -> Self {
+        Self {
+            id: translation_memory.into().0,
+            threshold: None,
+        }
+    }
+
+    /// Minimum match percentage for a translation-memory segment to apply.
+    #[must_use]
+    pub fn threshold(mut self, threshold: u8) -> Self {
+        self.threshold = Some(threshold);
+        self
+    }
 }
 
 /// Envelope returned by `POST /v2/translate`.
@@ -1421,6 +1623,12 @@ resource_ref! {
     /// options that take one accept `impl Into<TranslationMemoryRef>`.
     pub struct TranslationMemoryRef;
     TranslationMemoryInfo => translation_memory_id
+}
+
+resource_ref! {
+    /// An example document, by ID. Options that take one accept
+    /// `impl Into<ExampleDocumentRef>`.
+    pub struct ExampleDocumentRef;
 }
 
 resource_ref! {

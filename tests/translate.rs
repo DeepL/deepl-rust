@@ -1,5 +1,6 @@
 use deepl::{
-    DeepLClient, Formality, ModelType, SentenceSplittingMode, TagHandlingMode, TagHandlingVersion,
+    DeepLClient, Formality, ModelType, OnNoMatch, SentenceSplittingMode, TagHandlingMode,
+    TagHandlingVersion, TranslationCustomizations, TranslationMemoryCustomization,
 };
 use wiremock::matchers::{body_json, body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -175,6 +176,7 @@ async fn translate_preserve_formatting_and_context() {
         .expect("preserve_formatting + context must serialize exactly");
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_glossary_and_style() {
     let (_s, client) = expect_translate(
@@ -229,6 +231,7 @@ async fn translate_tag_handling_xml() {
     assert_eq!(out.tag_handling_version, Some(TagHandlingVersion::V2));
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_glossary_ids() {
     let (_s, client) = expect_translate(
@@ -265,6 +268,7 @@ async fn translate_tag_handling_version() {
     assert_eq!(out.tag_handling_version, Some(TagHandlingVersion::V2));
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_translation_memory() {
     let (_s, client) = expect_translate(
@@ -281,6 +285,7 @@ async fn translate_translation_memory() {
         .expect("translation memory options must serialize exactly");
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_custom_instructions() {
     let (_s, client) = expect_translate(
@@ -416,6 +421,7 @@ async fn translate_text_parses_billed_characters_and_absent_optional_fields() {
     assert_eq!(out.billed_characters, 5);
     assert_eq!(out.model_type_used, None);
     assert_eq!(out.tag_handling_version, None);
+    assert_eq!(out.customizations, None);
 }
 
 #[tokio::test]
@@ -434,6 +440,7 @@ async fn translate_billed_characters_turned_off_reads_as_zero() {
     assert_eq!(out.billed_characters, 0);
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_resource_options_accept_the_resource_objects() {
     let glossary: deepl::MultilingualGlossaryInfo = serde_json::from_value(serde_json::json!({
@@ -472,6 +479,7 @@ async fn translate_resource_options_accept_the_resource_objects() {
         .expect("resource objects must be sent as their IDs");
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_glossary_ids_accept_glossary_objects() {
     let glossary: deepl::MultilingualGlossaryInfo = serde_json::from_value(serde_json::json!({
@@ -547,6 +555,7 @@ async fn translate_text_rejects_an_empty_source_lang() {
     );
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_text_rejects_glossary_with_glossary_ids() {
     let (_s, client) = no_request_client().await;
@@ -560,6 +569,7 @@ async fn translate_text_rejects_glossary_with_glossary_ids() {
     assert_argument(result);
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_text_rejects_more_than_five_glossary_ids() {
     let (_s, client) = no_request_client().await;
@@ -572,6 +582,7 @@ async fn translate_text_rejects_more_than_five_glossary_ids() {
     assert_argument(result);
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_text_rejects_a_threshold_without_translation_memory() {
     let (_s, client) = no_request_client().await;
@@ -583,6 +594,7 @@ async fn translate_text_rejects_a_threshold_without_translation_memory() {
     assert_argument(result);
 }
 
+#[allow(deprecated)]
 #[tokio::test]
 async fn translate_text_rejects_a_threshold_above_100() {
     let (_s, client) = no_request_client().await;
@@ -611,4 +623,194 @@ async fn translate_text_without_a_result_is_an_api_error_without_a_status() {
         matches!(err, deepl::Error::Api { status: None, .. }),
         "{err:?}"
     );
+}
+
+#[tokio::test]
+async fn translate_customizations_serialize_to_spec() {
+    let glossary: deepl::MultilingualGlossaryInfo = serde_json::from_value(serde_json::json!({
+        "glossary_id": "def3a26b-3e84-45b3-84ae-0c0aaf3525f7",
+        "name": "g", "dictionaries": [], "creation_time": "2026-11-26T00:00:00Z"
+    }))
+    .unwrap();
+    let style_rule: deepl::StyleRuleInfo = serde_json::from_value(serde_json::json!({
+        "style_id": "7ff9bfd6-cd85-4190-8503-d6215a321519", "name": "s", "language": "de",
+        "version": 1, "creation_time": "2026-11-26T00:00:00Z", "updated_time": "2026-11-26T00:00:00Z"
+    }))
+    .unwrap();
+    let memory: deepl::TranslationMemoryInfo = serde_json::from_value(serde_json::json!({
+        "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "name": "m",
+        "source_language": "en", "target_languages": ["de"], "segment_count": 1
+    }))
+    .unwrap();
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "source_lang": "EN",
+            "customizations": {
+                "glossary_ids": ["def3a26b-3e84-45b3-84ae-0c0aaf3525f7", "a1b2c3d4-0000-0000-0000-000000000000"],
+                "style_rule_id": "7ff9bfd6-cd85-4190-8503-d6215a321519",
+                "custom_instructions": ["Use a friendly, diplomatic tone"],
+                "translation_memories": [
+                    {"id": "a74d88fb-ed2a-4943-a664-a4512398b994", "threshold": 80},
+                    {"id": "b85e99fc-0000-0000-0000-000000000000"}
+                ],
+                "example_document_ids": ["e1d2c3b4-0000-0000-0000-000000000000"],
+                "on_no_match": "skip"
+            }}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .source_lang("EN")
+        .customizations(
+            TranslationCustomizations::new()
+                .glossary_ids([
+                    deepl::MultilingualGlossaryRef::from(&glossary),
+                    "a1b2c3d4-0000-0000-0000-000000000000".into(),
+                ])
+                .style_rule(&style_rule)
+                .custom_instructions(["Use a friendly, diplomatic tone"])
+                .translation_memories([
+                    TranslationMemoryCustomization::new(&memory).threshold(80),
+                    TranslationMemoryCustomization::new("b85e99fc-0000-0000-0000-000000000000"),
+                ])
+                .example_document_ids(["e1d2c3b4-0000-0000-0000-000000000000"])
+                .on_no_match(OnNoMatch::Skip),
+        )
+        .send()
+        .await
+        .expect("customizations must serialize exactly");
+}
+
+#[tokio::test]
+async fn translate_empty_customizations_are_sent_as_an_empty_object() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true, "customizations": {}}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .customizations(TranslationCustomizations::new())
+        .send()
+        .await
+        .expect("empty customizations must be sent as {}");
+}
+
+#[tokio::test]
+async fn translate_on_no_match_accepts_any_string() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true,
+            "customizations": {"on_no_match": "x"}}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .customizations(TranslationCustomizations::new().on_no_match("x"))
+        .send()
+        .await
+        .expect("an unknown on_no_match value must be sent as given");
+}
+
+#[tokio::test]
+#[allow(deprecated)]
+async fn translate_text_rejects_customizations_with_a_flat_option() {
+    type Builder = deepl::TranslateText<deepl::TextResult>;
+    type SetOption = fn(Builder) -> Builder;
+    let cases: [(&str, SetOption); 7] = [
+        ("glossary", |b| b.glossary("g1")),
+        ("glossary_ids", |b| b.glossary_ids(Vec::<&str>::new())),
+        ("style_rule", |b| b.style_rule("s1")),
+        ("style_profile", |b| b.style_profile("p1")),
+        ("translation_memory", |b| b.translation_memory("t1")),
+        ("translation_memory_threshold", |b| {
+            b.translation_memory_threshold(80)
+        }),
+        ("custom_instructions", |b| {
+            b.custom_instructions(Vec::<String>::new())
+        }),
+    ];
+    let (_s, client) = no_request_client().await;
+    for (setter, set) in cases {
+        let request = client
+            .translate_text("Hello", "DE")
+            .source_lang("EN")
+            .customizations(TranslationCustomizations::new());
+        match set(request).send().await {
+            Err(deepl::Error::Argument { message, .. }) => assert_eq!(
+                message,
+                format!("Specify either {setter} or customizations, not both.")
+            ),
+            other => panic!("{setter}: expected Error::Argument, got {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+#[allow(deprecated)]
+async fn translate_text_conflict_names_the_first_flat_option() {
+    let (_s, client) = no_request_client().await;
+    let result = client
+        .translate_text("Hello", "DE")
+        .custom_instructions(["Be brief"])
+        .style_rule("s1")
+        .customizations(TranslationCustomizations::new())
+        .send()
+        .await;
+    match result {
+        Err(deepl::Error::Argument { message, .. }) => assert_eq!(
+            message,
+            "Specify either style_rule or customizations, not both."
+        ),
+        other => panic!("expected Error::Argument, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn translate_text_parses_the_customizations_response() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello", "Bye"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": [
+            {"detected_source_language": "EN", "text": "Hallo", "customizations": {
+                "glossary_ids": [],
+                "skipped_translation_memories": [
+                    {"translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994", "reason": "not_found"}
+                ],
+                "translation_memory_search_capped": true
+            }},
+            {"detected_source_language": "EN", "text": "Tschüss", "customizations": {
+                "skipped_translation_memories": [{}]
+            }}
+        ]}),
+    )
+    .await;
+    let out = client
+        .translate_texts(["Hello", "Bye"], "DE")
+        .send()
+        .await
+        .expect("customizations response must parse");
+
+    let first = out[0]
+        .customizations
+        .as_ref()
+        .expect("first customizations");
+    assert_eq!(first.glossary_ids.as_deref(), Some(&[][..]));
+    let skipped = first.skipped_translation_memories.as_ref().unwrap();
+    assert_eq!(
+        skipped[0].translation_memory_id.as_deref(),
+        Some("a74d88fb-ed2a-4943-a664-a4512398b994")
+    );
+    assert_eq!(skipped[0].reason.as_deref(), Some("not_found"));
+    assert_eq!(first.translation_memory_search_capped, Some(true));
+
+    let second = out[1]
+        .customizations
+        .as_ref()
+        .expect("second customizations");
+    assert_eq!(out[1].text, "Tschüss");
+    assert_eq!(second.glossary_ids, None);
+    assert_eq!(second.translation_memory_search_capped, None);
+    let entry = &second.skipped_translation_memories.as_ref().unwrap()[0];
+    assert_eq!(entry.translation_memory_id, None);
+    assert_eq!(entry.reason, None);
 }

@@ -88,8 +88,11 @@ async fn main() -> Result<(), deepl::Error> {
 ```
 
 `TextResult` has `text`, `detected_source_lang`, `billed_characters` (the
-client always asks for it), and `model_type_used` and `tag_handling_version`
-when the API returns them.
+client always asks for it), and `model_type_used`, `tag_handling_version` and
+`customizations` when the API returns them. `customizations`
+(`TextResultCustomizations`) reports how the customizations applied to this
+text: `glossary_ids` (the glossaries applied; returned with `on_no_match`),
+`skipped_translation_memories` and `translation_memory_search_capped`.
 
 Both methods return the same builder; chain options before `.send()`.
 `DeepLClient` is cheap to clone, and a builder owns a clone of it, so a pending
@@ -98,38 +101,64 @@ For a method without a builder (`get_usage`, `get_target_languages`, ...),
 move a clone of the client into the task.
 
 ```rust
-use deepl::{Formality, TagHandlingMode};
+use deepl::{
+    Formality, OnNoMatch, TagHandlingMode, TranslationCustomizations,
+    TranslationMemoryCustomization,
+};
 
 let result = client
     .translate_text("<p>Hello</p>", "DE")
     .source_lang("EN")
     .formality(Formality::PreferMore)
     .tag_handling(TagHandlingMode::Html)
-    .glossary(&glossary)          // a glossary ID or a `MultilingualGlossaryInfo`
-    .style_rule("style-rule-id")  // a style rule ID or a `StyleRuleInfo`
+    .customizations(
+        TranslationCustomizations::new()
+            .glossary_ids([&glossary])     // glossary IDs or `MultilingualGlossaryInfo`s
+            .style_rule("style-rule-id")   // a style rule ID or a `StyleRuleInfo`
+            .translation_memories([TranslationMemoryCustomization::new(&memory).threshold(80)])
+            .on_no_match(OnNoMatch::Skip),
+    )
     .send()
     .await?;
 ```
 
 - `source_lang(..)`: the source language; unset, the API detects it.
 - `formality(..)`, `model_type(..)`, `split_sentences(..)`, `context(..)`,
-  `preserve_formatting(..)`, `custom_instructions(..)`.
+  `preserve_formatting(..)`.
 - `tag_handling(..)`, `tag_handling_version(..)`, `outline_detection(..)`,
   `splitting_tags(..)`, `non_splitting_tags(..)`, `ignore_tags(..)`.
-- `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
-  up to five of them. Use one or the other; both need `source_lang`.
-- `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
+- `customizations(..)`: a `TranslationCustomizations`, sent as the
+  `customizations` object; only the fields you set are sent:
+  - `glossary_ids(..)`: up to five glossaries, as IDs or
+    `MultilingualGlossaryInfo`s.
+  - `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
+  - `custom_instructions(..)`: up to ten instructions (next-gen models only).
+  - `translation_memories(..)`: up to five `TranslationMemoryCustomization`s,
+    each a translation memory (ID or `TranslationMemoryInfo`) with an optional
+    `threshold(..)`. One threshold applies to all: set it on the first entry
+    or give every entry the same value.
+  - `example_document_ids(..)`: example documents, by ID.
+  - `on_no_match(..)`: `OnNoMatch::Fail` (the API default) rejects a text
+    whose language pair a glossary does not cover; `OnNoMatch::Skip`
+    translates it without that glossary.
+
+  The API checks the limits.
 - `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
-- `translation_memory(..)`: a translation memory, as its ID or a
-  `TranslationMemoryInfo`; `translation_memory_threshold(..)` (0–100) needs it.
 - `extra_body_parameters(..)`: see [Configuration](#configuration).
+- Deprecated, use `customizations(..)` instead: `glossary(..)` and
+  `glossary_ids(..)` (one or the other; both need `source_lang`),
+  `style_rule(..)`, `translation_memory(..)` with
+  `translation_memory_threshold(..)` (0–100), and `custom_instructions(..)`.
 
 `send()` returns `Error::Argument` without sending a request if a text,
 `target_lang` or `source_lang` is empty, if `glossary` and `glossary_ids` are
-both set or `glossary_ids` has more than five entries, or if
+both set or `glossary_ids` has more than five entries, if
 `translation_memory_threshold` is set without `translation_memory` or is above
-100. It returns `Error::Api` if the response holds no translation for the
-text.
+100, or if `customizations` is set together with `glossary`, `glossary_ids`,
+`style_rule`, `style_profile`, `translation_memory`,
+`translation_memory_threshold` or `custom_instructions` (the message names the
+first of them). It returns `Error::Api` if the response holds no translation
+for the text.
 
 Point the client at another server with the builder:
 
@@ -209,8 +238,10 @@ Options of `translate_document` and `translate_document_upload`:
 - `formality(..)`.
 - `glossary(..)`: a glossary, as its ID or a `MultilingualGlossaryInfo`. `glossary_ids(..)`:
   up to five of them. Use one or the other.
-- `style_rule(..)`, `style_profile(..)`, `translation_memory(..)` and
-  `translation_memory_threshold(..)`, as for text translation.
+- `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
+- `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
+- `translation_memory(..)`: a translation memory, as its ID or a
+  `TranslationMemoryInfo`; `translation_memory_threshold(..)` (0–100) needs it.
 - `filename(..)`: the file name sent with the upload; the API reads the
   format from its extension. Default: the input's file name.
 - `output_format(..)`: the file extension of the output format, e.g. `pdf`.
@@ -582,7 +613,8 @@ U+2028, U+2029). The trimmed terms are sent.
 ### Translation memories
 
 A translation memory stores source segments with their translations; pass
-one to `translate_text(..).translation_memory(..)`. A translation memory is
+one to text translation with
+`TranslationCustomizations::translation_memories(..)`. A translation memory is
 created by importing a TMX file and read back by exporting it, both as
 background jobs. The file helpers run a whole job in one call:
 

@@ -5,6 +5,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `TranslateText::customizations(..)` takes a `TranslationCustomizations`
+  (glossaries, style rule, custom instructions, several translation memories
+  through `TranslationMemoryCustomization`, example documents through
+  `ExampleDocumentRef`, and `OnNoMatch`), sent as the `customizations` object.
+  `send()` returns `Error::Argument` if it is combined with `style_profile` or
+  one of the deprecated options below.
+- `TextResult::customizations` (`TextResultCustomizations`): the applied
+  glossaries, the skipped translation memories (`SkippedTranslationMemory`)
+  and whether the translation memory search was capped.
+
+### Deprecated
+- `TranslateText::glossary`, `glossary_ids`, `style_rule`,
+  `translation_memory`, `translation_memory_threshold` and
+  `custom_instructions`: use `customizations(..)` instead. They keep working
+  and will be removed in the next major version.
 
 ## [2.0.1] - 2026-12-01
 ### Changed
