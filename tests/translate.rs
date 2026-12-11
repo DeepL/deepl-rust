@@ -814,3 +814,119 @@ async fn translate_text_parses_the_customizations_response() {
     assert_eq!(entry.translation_memory_id, None);
     assert_eq!(entry.reason, None);
 }
+
+#[tokio::test]
+async fn translate_show_translation_memory_matches_is_sent_when_set() {
+    for show in [true, false] {
+        let (_s, client) = expect_translate(
+            serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true,
+                "show_translation_memory_matches": show}),
+            serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+        )
+        .await;
+        client
+            .translate_text("Hello", "DE")
+            .show_translation_memory_matches(show)
+            .send()
+            .await
+            .expect("show_translation_memory_matches must be sent as set");
+    }
+}
+
+#[tokio::test]
+async fn translate_show_translation_memory_matches_combines_with_customizations_and_style_profile()
+{
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true,
+            "show_translation_memory_matches": true,
+            "customizations": {"translation_memories": [{"id": "a74d88fb-ed2a-4943-a664-a4512398b994"}]}}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .customizations(TranslationCustomizations::new().translation_memories([
+            TranslationMemoryCustomization::new("a74d88fb-ed2a-4943-a664-a4512398b994"),
+        ]))
+        .show_translation_memory_matches(true)
+        .send()
+        .await
+        .expect("show_translation_memory_matches must not conflict with customizations");
+
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello"], "target_lang": "DE", "show_billed_characters": true,
+            "show_translation_memory_matches": true,
+            "style_profile_id": "3f1c9d0e-7a24-4b58-9c31-8f0e5d2a1b47"}),
+        serde_json::json!({"translations": [{"detected_source_language": "EN", "text": "Hallo"}]}),
+    )
+    .await;
+    client
+        .translate_text("Hello", "DE")
+        .style_profile("3f1c9d0e-7a24-4b58-9c31-8f0e5d2a1b47")
+        .show_translation_memory_matches(true)
+        .send()
+        .await
+        .expect("show_translation_memory_matches must combine with style_profile");
+}
+
+#[tokio::test]
+async fn translate_text_parses_translation_memory_matches() {
+    let (_s, client) = expect_translate(
+        serde_json::json!({"text": ["Hello", "Bye", "Hi", "Yes"], "target_lang": "DE", "show_billed_characters": true}),
+        serde_json::json!({"translations": [
+            {"detected_source_language": "EN", "text": "Hallo Welt", "customizations": {
+                "translation_memory_matches": [{
+                    "translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994",
+                    "segment_id": "8b1d5c2e-3f4a-4b6c-9d7e-0f1a2b3c4d5e",
+                    "match_score": 87.5,
+                    "text_ranges": [{"start": 0, "end": 5}, {"start": 5, "end": 10}]
+                }]
+            }},
+            {"detected_source_language": "EN", "text": "Tschüss", "customizations": {
+                "translation_memory_matches": [{"translation_memory_id": "a74d88fb-ed2a-4943-a664-a4512398b994"}]
+            }},
+            {"detected_source_language": "EN", "text": "Hi", "customizations": {
+                "translation_memory_matches": []
+            }},
+            {"detected_source_language": "EN", "text": "Ja", "customizations": {
+                "translation_memory_search_capped": true
+            }}
+        ]}),
+    )
+    .await;
+    let out = client
+        .translate_texts(["Hello", "Bye", "Hi", "Yes"], "DE")
+        .send()
+        .await
+        .expect("translation_memory_matches must parse");
+
+    let matches = out[0].customizations.as_ref().unwrap();
+    let matches = matches.translation_memory_matches.as_ref().unwrap();
+    assert_eq!(matches.len(), 1);
+    let m = &matches[0];
+    assert_eq!(
+        m.translation_memory_id.as_deref(),
+        Some("a74d88fb-ed2a-4943-a664-a4512398b994")
+    );
+    assert_eq!(
+        m.segment_id.as_deref(),
+        Some("8b1d5c2e-3f4a-4b6c-9d7e-0f1a2b3c4d5e")
+    );
+    assert_eq!(m.match_score, Some(87.5));
+    let ranges = m.text_ranges.as_ref().unwrap();
+    assert_eq!(ranges.len(), 2);
+    assert_eq!((ranges[0].start, ranges[0].end), (0, 5));
+    assert_eq!((ranges[1].start, ranges[1].end), (5, 10));
+
+    let second = &out[1].customizations.as_ref().unwrap();
+    let second = &second.translation_memory_matches.as_ref().unwrap()[0];
+    assert_eq!(second.text_ranges, None);
+    assert_eq!(second.segment_id, None);
+    assert_eq!(second.match_score, None);
+
+    let third = out[2].customizations.as_ref().unwrap();
+    assert_eq!(third.translation_memory_matches.as_deref(), Some(&[][..]));
+
+    let fourth = out[3].customizations.as_ref().unwrap();
+    assert_eq!(fourth.translation_memory_matches, None);
+}

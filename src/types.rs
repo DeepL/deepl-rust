@@ -190,8 +190,9 @@ pub struct TextResult {
     #[serde(default)]
     pub tag_handling_version: Option<TagHandlingVersion>,
     /// How the request's customizations applied to this text. Present only
-    /// when the request triggers it, e.g. `on_no_match` with a glossary or
-    /// several translation memories.
+    /// when the request triggers it: `show_translation_memory_matches(true)`,
+    /// several translation memories of which one was left out or not searched
+    /// in full, or `on_no_match` with a glossary.
     #[serde(default)]
     pub customizations: Option<TextResultCustomizations>,
 }
@@ -212,6 +213,51 @@ pub struct TextResultCustomizations {
     /// Whether the translation memories were too large to search in full.
     #[serde(default)]
     pub translation_memory_search_capped: Option<bool>,
+    /// The translation memory segments integrated into the translated text,
+    /// in text order. Returned when the request sets
+    /// `show_translation_memory_matches(true)`; `Some` of an empty list means
+    /// nothing from the translation memory reached the output.
+    #[serde(default)]
+    pub translation_memory_matches: Option<Vec<TranslationMemoryMatch>>,
+}
+
+/// A translation memory segment integrated into the translated text
+/// ([`TextResultCustomizations::translation_memory_matches`]). A fuzzy match
+/// that was adapted can be reported in several pieces.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct TranslationMemoryMatch {
+    /// The ID of the translation memory the segment came from.
+    #[serde(default)]
+    pub translation_memory_id: Option<String>,
+    /// The ID of the matched segment inside the translation memory.
+    #[serde(default)]
+    pub segment_id: Option<String>,
+    /// Similarity between the source text and the matched segment, up to
+    /// 100 (identical).
+    #[serde(default)]
+    pub match_score: Option<f64>,
+    /// Where the segment appears in [`TextResult::text`]. `None` when the
+    /// request sets `tag_handling`.
+    #[serde(default)]
+    pub text_ranges: Option<Vec<TextRange>>,
+}
+
+/// A half-open range `[start, end)` of the translated text
+/// ([`TranslationMemoryMatch::text_ranges`]).
+///
+/// The offsets count Unicode code points, not bytes, so they do not index the
+/// `String` directly; they are passed through as the API returns them. Index
+/// them with `text.chars()`, e.g.
+/// `text.chars().skip(start as usize).take((end - start) as usize)`. A range
+/// that does not start the text includes the whitespace before the segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct TextRange {
+    /// Code point index of the first code point of the range.
+    pub start: u64,
+    /// Code point index one past the last code point of the range.
+    pub end: u64,
 }
 
 /// A translation memory left out of a translation

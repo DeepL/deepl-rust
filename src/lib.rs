@@ -67,13 +67,13 @@ pub use types::{
     MultilingualGlossaryInfo, MultilingualGlossaryRef, OnNoMatch, ResourceFeature,
     SentenceSplittingMode, SkippedTranslationMemory, SpokenTerms, SpokenTermsEntries,
     SpokenTermsList, SpokenTermsRef, StyleProfile, StyleProfileRef, StyleRuleInfo, StyleRuleRef,
-    TagHandlingMode, TagHandlingVersion, TextResult, TextResultCustomizations,
+    TagHandlingMode, TagHandlingVersion, TextRange, TextResult, TextResultCustomizations,
     TranslationCustomizations, TranslationMemoryCustomization, TranslationMemoryExport,
     TranslationMemoryImport, TranslationMemoryImportRef, TranslationMemoryInfo,
     TranslationMemoryJob, TranslationMemoryJobRef, TranslationMemoryJobResult,
-    TranslationMemoryJobStatus, TranslationMemoryRef, TranslationMemorySegment,
-    TranslationMemorySegments, TranslationMemoryTargetSegment, UnknownValue, Usage, UsageDetail,
-    UsageProduct, WriteResult, WritingStyle, WritingTone,
+    TranslationMemoryJobStatus, TranslationMemoryMatch, TranslationMemoryRef,
+    TranslationMemorySegment, TranslationMemorySegments, TranslationMemoryTargetSegment,
+    UnknownValue, Usage, UsageDetail, UsageProduct, WriteResult, WritingStyle, WritingTone,
 };
 
 /// Convenience result alias used throughout the crate.

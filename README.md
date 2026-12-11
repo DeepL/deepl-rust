@@ -93,7 +93,14 @@ client always asks for it), and `model_type_used`, `tag_handling_version` and
 `customizations` when the API returns them. `customizations`
 (`TextResultCustomizations`) reports how the customizations applied to this
 text: `glossary_ids` (the glossaries applied; returned with `on_no_match`),
-`skipped_translation_memories` and `translation_memory_search_capped`.
+`skipped_translation_memories`, `translation_memory_search_capped` and
+`translation_memory_matches` (returned with `show_translation_memory_matches`):
+a list of `TranslationMemoryMatch`, each with `translation_memory_id`,
+`segment_id`, `match_score` (an `f64`, up to 100) and `text_ranges`, where the
+segment appears in `text` (absent with `tag_handling`). A `TextRange` holds
+`start` and `end` as half-open Unicode code point offsets, not byte offsets:
+index them with `text.chars()`. An empty list means nothing from the
+translation memory reached the output.
 
 Both methods return the same builder; chain options before `.send()`.
 `DeepLClient` is cheap to clone, and a builder owns a clone of it, so a pending
@@ -146,6 +153,11 @@ let result = client
 
   The API checks the limits.
 - `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
+- `show_translation_memory_matches(..)`: `true` reports the translation memory
+  segments used in each text in `customizations.translation_memory_matches`.
+  The request needs a translation memory (in `customizations(..)`, the
+  deprecated `translation_memory(..)`, or linked through `style_profile(..)`);
+  without one the API rejects it with `Error::Api`.
 - `extra_body_parameters(..)`: see [Configuration](#configuration).
 - Deprecated, use `customizations(..)` instead: `glossary(..)` and
   `glossary_ids(..)` (one or the other; both need `source_lang`),

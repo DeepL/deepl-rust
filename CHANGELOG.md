@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ExampleDocumentJobRef` and `ExampleDocumentImportRef`, and the error
   variant `Error::ExampleDocumentJob`. `ExampleDocumentRef` now also converts
   from `&ExampleDocumentInfo`.
+- `TranslateText::show_translation_memory_matches(..)`, sent as
+  `show_translation_memory_matches`, and
+  `TextResultCustomizations::translation_memory_matches`: the translation
+  memory segments integrated into each text (`TranslationMemoryMatch`), with
+  their positions as code point ranges (`TextRange`).
 
 ### Deprecated
 - `TranslateText::glossary`, `glossary_ids`, `style_rule`,

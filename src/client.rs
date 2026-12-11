@@ -1955,6 +1955,7 @@ impl<R> TranslateText<R> {
                 ignore_tags: Vec::new(),
                 translation_memory_id: None,
                 translation_memory_threshold: None,
+                show_translation_memory_matches: None,
                 custom_instructions: Vec::new(),
                 show_billed_characters: true,
                 customizations: None,
@@ -2088,6 +2089,20 @@ impl<R> TranslateText<R> {
     )]
     pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
         self.req.translation_memory_threshold = Some(threshold);
+        self
+    }
+
+    /// Ask the API to report, per text, the translation memory segments that
+    /// were integrated into the translation, in
+    /// [`TextResultCustomizations::translation_memory_matches`](crate::TextResultCustomizations::translation_memory_matches).
+    /// The request needs a translation memory (through
+    /// [`customizations`](Self::customizations), the deprecated
+    /// [`translation_memory`](Self::translation_memory) or a
+    /// [`style_profile`](Self::style_profile) that links one); without one
+    /// the API rejects it and `send()` returns its error. Slows the response,
+    /// so only set it when you use the result.
+    pub fn show_translation_memory_matches(mut self, show: bool) -> Self {
+        self.req.show_translation_memory_matches = Some(show);
         self
     }
 
@@ -3854,6 +3869,8 @@ struct TranslateRequest {
     translation_memory_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     translation_memory_threshold: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    show_translation_memory_matches: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     custom_instructions: Vec<String>,
     show_billed_characters: bool,
