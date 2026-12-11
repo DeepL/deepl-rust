@@ -1,0 +1,17 @@
+// Renovate configuration for developing this library on GitLab. It does not
+// run on the GitHub mirror; library users can ignore it.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "local>deepl-org/deepl/backend/oss-client-libs/ci-libs-for-client-libraries:renovate-client-libraries.json5",
+  ],
+  packageRules: [
+    {
+      description: "The msrv job pins the MSRV from Cargo.toml (rust-version); bump it by hand. Only the default image's 1.1xx line is updated",
+      matchManagers: ["gitlabci"],
+      matchDepNames: ["rust"],
+      matchCurrentValue: "!/^1\\.1\\d\\d$/",
+      enabled: false,
+    },
+  ],
+}
