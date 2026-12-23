@@ -4358,7 +4358,9 @@ struct DocumentOptions {
     style_rule: Option<String>,
     style_profile: Option<String>,
     translation_memory: Option<String>,
+    translation_memory_ids: Vec<String>,
     translation_memory_threshold: Option<u8>,
+    custom_instructions: Vec<String>,
     filename: Option<String>,
     output_format: Option<String>,
     enable_watermark: Option<bool>,
@@ -4376,7 +4378,9 @@ impl DocumentOptions {
             style_rule: None,
             style_profile: None,
             translation_memory: None,
+            translation_memory_ids: Vec::new(),
             translation_memory_threshold: None,
+            custom_instructions: Vec::new(),
             filename: None,
             output_format: None,
             enable_watermark: None,
@@ -4403,8 +4407,10 @@ impl DocumentOptions {
             return argument("source_lang is required with glossary or glossary_ids");
         }
         if let Some(threshold) = self.translation_memory_threshold {
-            if self.translation_memory.is_none() {
-                return argument("translation_memory_threshold requires translation_memory");
+            if self.translation_memory.is_none() && self.translation_memory_ids.is_empty() {
+                return argument(
+                    "translation_memory_threshold requires translation_memory or translation_memory_ids",
+                );
             }
             if threshold > 100 {
                 return argument("translation_memory_threshold must be between 0 and 100");
@@ -4436,8 +4442,19 @@ impl DocumentOptions {
         add("style_profile_id", self.style_profile.clone());
         add("translation_memory_id", self.translation_memory.clone());
         add(
+            "translation_memory_ids",
+            (!self.translation_memory_ids.is_empty())
+                .then(|| self.translation_memory_ids.join(",")),
+        );
+        add(
             "translation_memory_threshold",
             self.translation_memory_threshold.map(|t| t.to_string()),
+        );
+        // A JSON array, not comma-joined: an instruction can contain a comma.
+        add(
+            "custom_instructions",
+            (!self.custom_instructions.is_empty())
+                .then(|| Value::from(self.custom_instructions.clone()).to_string()),
         );
         add("output_format", self.output_format.clone());
         add(
@@ -4528,10 +4545,43 @@ macro_rules! document_option_setters {
             self
         }
 
+        /// Use up to five translation memories, by ID or as
+        /// [`TranslationMemoryInfo`] values. Each segment is compared against
+        /// all of them and the best match applies; the order sets no
+        /// priority. The API leaves out translation memories it cannot use,
+        /// without an error. An empty list is not sent. The API rejects it
+        /// together with [`translation_memory`](Self::translation_memory) or
+        /// [`style_profile`](Self::style_profile).
+        pub fn translation_memory_ids<T: Into<TranslationMemoryRef>>(
+            mut self,
+            translation_memories: impl IntoIterator<Item = T>,
+        ) -> Self {
+            self.options.translation_memory_ids = translation_memories
+                .into_iter()
+                .map(|t| t.into().0)
+                .collect();
+            self
+        }
+
         /// Minimum match percentage (0–100) for a translation-memory segment
-        /// to apply. Requires [`translation_memory`](Self::translation_memory).
+        /// to apply, to every translation memory used. Requires
+        /// [`translation_memory`](Self::translation_memory) or a non-empty
+        /// [`translation_memory_ids`](Self::translation_memory_ids).
         pub fn translation_memory_threshold(mut self, threshold: u8) -> Self {
             self.options.translation_memory_threshold = Some(threshold);
+            self
+        }
+
+        /// Up to ten natural-language instructions of at most 300 characters
+        /// each that customize the translation, e.g. `"Use a friendly,
+        /// diplomatic tone"`. An empty list is not sent. The API rejects them
+        /// together with [`style_profile`](Self::style_profile).
+        pub fn custom_instructions<I, S>(mut self, instructions: I) -> Self
+        where
+            I: IntoIterator<Item = S>,
+            S: Into<String>,
+        {
+            self.options.custom_instructions = instructions.into_iter().map(Into::into).collect();
             self
         }
 
@@ -4660,7 +4710,8 @@ impl TranslateDocumentUpload {
     /// `glossary_ids` are set or `glossary_ids` has more than five entries,
     /// `glossary` or `glossary_ids` is set without `source_lang`, or
     /// `translation_memory_threshold` is set without `translation_memory` or
-    /// is above 100. Returns [`Error::Io`] if `input` cannot be read.
+    /// a non-empty `translation_memory_ids`, or is above 100. Returns
+    /// [`Error::Io`] if `input` cannot be read.
     pub async fn send(self) -> Result<DocumentHandle, Error> {
         self.client
             .upload_document(&self.input, &self.options)

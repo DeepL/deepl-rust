@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `translate_document` and `translate_document_upload` take
+  `translation_memory_ids(..)` (up to five translation memories, sent
+  comma-joined) and `custom_instructions(..)` (sent as a JSON array). An empty
+  list is not sent.
+
+### Changed
+- The document option `translation_memory_threshold(..)` is also accepted with
+  `translation_memory_ids(..)` instead of `translation_memory(..)`.
 
 ## [2.1.0] - 2026-12-11
 ### Added

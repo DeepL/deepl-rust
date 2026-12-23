@@ -255,7 +255,18 @@ Options of `translate_document` and `translate_document_upload`:
 - `style_rule(..)`: a style rule list, as its ID or a `StyleRuleInfo`.
 - `style_profile(..)`: a style profile, by ID or as a `StyleProfile`.
 - `translation_memory(..)`: a translation memory, as its ID or a
-  `TranslationMemoryInfo`; `translation_memory_threshold(..)` (0–100) needs it.
+  `TranslationMemoryInfo`. `translation_memory_ids(..)`: up to five of them;
+  each segment is compared against all of them and the best match applies, in
+  no order of priority. The API leaves out translation memories it cannot use,
+  without an error. Use one or the other.
+- `translation_memory_threshold(..)` (0–100): the minimum match for every
+  translation memory used; needs `translation_memory(..)` or a non-empty
+  `translation_memory_ids(..)`.
+- `custom_instructions(..)`: up to ten instructions of at most 300 characters,
+  e.g. `"Use a friendly, diplomatic tone"`. Not together with `style_profile(..)`.
+  An empty `translation_memory_ids(..)` or `custom_instructions(..)` list is not
+  sent. The API checks the limits and combinations above and rejects a request that
+  breaks them with HTTP 400 (`Error::Api`).
 - `filename(..)`: the file name sent with the upload; the API reads the
   format from its extension. Default: the input's file name.
 - `output_format(..)`: the file extension of the output format, e.g. `pdf`.
@@ -269,7 +280,8 @@ Options of `translate_document` and `translate_document_upload`:
 does not exist, `target_lang` or `source_lang` is empty, `glossary` and
 `glossary_ids` are both set or `glossary_ids` has more than five entries, a
 glossary is set without `source_lang`, or `translation_memory_threshold` is set
-without `translation_memory` or is above 100. `Error::Io` reports an input
+without `translation_memory` or a non-empty `translation_memory_ids` or is above
+100. `Error::Io` reports an input
 that cannot be read or an output that cannot be created.
 
 ### Languages and usage

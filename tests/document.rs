@@ -435,6 +435,145 @@ async fn upload_argument_errors_send_no_request() {
     assert_eq!(requests(&server).await, 0);
 }
 
+const TM_OBJECT_ID: &str = "a74d88fb-ed2a-4943-a664-a4512398b994";
+const INSTRUCTIONS: [&str; 2] = ["Use a friendly, \"diplomatic\" tone – bitte", "Be brief"];
+
+fn tm_info() -> deepl::TranslationMemoryInfo {
+    serde_json::from_value(json!({
+        "translation_memory_id": TM_OBJECT_ID, "name": "m",
+        "source_language": "en", "target_languages": ["de"], "segment_count": 1
+    }))
+    .unwrap()
+}
+
+/// Asserts that `parts` holds each of the two new fields once, with the IDs
+/// `tm1` and [`TM_OBJECT_ID`] and the decoded [`INSTRUCTIONS`].
+fn assert_tm_ids_and_instructions(parts: &[Part]) {
+    let values = |name: &str| -> Vec<String> {
+        parts
+            .iter()
+            .filter(|p| p.name == name)
+            .map(|p| String::from_utf8(p.content.clone()).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        values("translation_memory_ids"),
+        vec![format!("tm1,{TM_OBJECT_ID}")]
+    );
+    let instructions = values("custom_instructions");
+    assert_eq!(instructions.len(), 1, "{instructions:?}");
+    let decoded: Vec<String> = serde_json::from_str(&instructions[0]).unwrap();
+    assert_eq!(decoded, INSTRUCTIONS);
+}
+
+#[tokio::test]
+async fn upload_sends_translation_memory_ids_and_custom_instructions() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_upload(&input, "DE")
+        .translation_memory_ids([
+            deepl::TranslationMemoryRef::from("tm1"),
+            (&tm_info()).into(),
+        ])
+        .custom_instructions(INSTRUCTIONS)
+        .send()
+        .await
+        .unwrap();
+
+    assert_tm_ids_and_instructions(&upload_parts(&server).await);
+}
+
+#[tokio::test]
+async fn translate_document_sends_translation_memory_ids_and_custom_instructions() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    mount_statuses(
+        &server,
+        vec![json!({ "document_id": DOC_ID, "status": "done" })],
+    )
+    .await;
+    mount_result(&server, "Hallo").await;
+    let input = input_file("input.txt", b"Hello");
+    let output = temp_path("output.txt");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document(&input, &output, "DE")
+        .translation_memory_ids([
+            deepl::TranslationMemoryRef::from("tm1"),
+            (&tm_info()).into(),
+        ])
+        .custom_instructions(INSTRUCTIONS.map(String::from))
+        .send()
+        .await
+        .unwrap();
+
+    assert_tm_ids_and_instructions(&upload_parts(&server).await);
+}
+
+#[tokio::test]
+async fn upload_sends_threshold_with_only_translation_memory_ids() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_upload(&input, "DE")
+        .translation_memory_ids(["tm1", "tm2"])
+        .translation_memory_threshold(90)
+        .send()
+        .await
+        .unwrap();
+
+    let (fields, _) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(
+        fields,
+        pairs(&[
+            ("target_lang", "DE"),
+            ("translation_memory_ids", "tm1,tm2"),
+            ("translation_memory_threshold", "90"),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn upload_omits_empty_translation_memory_ids_and_custom_instructions() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"content");
+
+    client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_upload(&input, "DE")
+        .translation_memory_ids(Vec::<String>::new())
+        .custom_instructions(Vec::<String>::new())
+        .send()
+        .await
+        .unwrap();
+
+    let (fields, _) = fields_and_file(upload_parts(&server).await);
+    assert_eq!(fields, pairs(&[("target_lang", "DE")]));
+}
+
+#[tokio::test]
+async fn upload_rejects_threshold_with_empty_translation_memory_ids() {
+    let server = MockServer::start().await;
+    mount_upload(&server).await;
+    let input = input_file("input.txt", b"content");
+
+    let err = client_for(&server.uri(), &RecordingSleeper::default())
+        .translate_document_upload(&input, "DE")
+        .translation_memory_ids(Vec::<String>::new())
+        .translation_memory_threshold(90)
+        .send()
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::Argument { .. }), "{err:?}");
+    assert_eq!(requests(&server).await, 0);
+}
+
 #[tokio::test]
 async fn upload_of_an_unreadable_input_is_an_io_error() {
     let server = MockServer::start().await;
