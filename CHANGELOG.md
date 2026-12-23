@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [2.2.0] - 2026-12-23
 ### Added
 - `translate_document` and `translate_document_upload` take
   `translation_memory_ids(..)` (up to five translation memories, sent
@@ -158,7 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   network failures (calls that create a resource retry only when the request
   was not sent), a timeout per attempt, and one `Error` enum for all failures.
 
-[Unreleased]: https://github.com/DeepL/deepl-rust/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/DeepL/deepl-rust/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/DeepL/deepl-rust/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/DeepL/deepl-rust/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/DeepL/deepl-rust/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/DeepL/deepl-rust/compare/v1.0.0...v2.0.0
