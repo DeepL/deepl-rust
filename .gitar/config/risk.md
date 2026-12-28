@@ -13,8 +13,7 @@ An MR is **High** risk when it does any of the following:
 - Removes, renames or changes the default of a Cargo feature (`default`, `rustls`, `native-tls` in
   `Cargo.toml`).
 - Raises the minimum supported Rust version or the edition: `rust-version` and `edition` in
-  `Cargo.toml`, the `.msrv_base` image in `.gitlab-ci.yml`, the `msrv` toolchain in
-  `.github/workflows/ci.yml`.
+  `Cargo.toml`, or the `.msrv_base` image in `.gitlab-ci.yml`.
 - Changes how requests are built or sent: the server URL selection (`FREE_API_URL`, `PRO_API_URL`,
   `server_url`), the Free key detection (`is_free_account_auth_key`), the `Authorization` header, the
   `User-Agent` (`user_agent` in `src/client.rs`, `build.rs`), retries, backoff and timeouts
