@@ -171,6 +171,11 @@ build:
     - cargo build --no-default-features
     - cargo build --no-default-features --features native-tls
     - cargo doc --no-deps
+    # cargo publish refuses a tree with untracked files, and the cached .cargo/
+    # in the checkout holds files the package would pick up. Package a clean
+    # worktree instead; Cargo.lock and target/ there are in .gitignore.
+    - git worktree add --detach /tmp/package HEAD
+    - (cd /tmp/package && cargo publish --dry-run)
 
 # stage: test ----------------------
 
