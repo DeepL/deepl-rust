@@ -11,8 +11,12 @@
 //!
 //! The Admin API tests use `DEEPL_ADMIN_KEY` and skip when it is not set.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
 
 use deepl::{
     AdminUsageGroupBy, CustomTagUsageAggregateBy, DeepLAdminClient, DeepLClient,
@@ -84,10 +88,258 @@ fn unique_name(label: &str) -> String {
         })
         .collect();
     format!(
-        "sdktest-rust-{year:04}{month:02}{day:02}{:02}{:02}-{rand}-{label}",
+        "{NAME_PREFIX}{year:04}{month:02}{day:02}{:02}{:02}-{rand}-{label}",
         rem / 3600,
         rem % 3600 / 60
     )
+}
+
+/// Prefix of the name of every resource this suite creates.
+const NAME_PREFIX: &str = "sdktest-rust-";
+
+/// Longest total wait for the account's quota of stored items to free up.
+const QUOTA_RETRY_LIMIT: Duration = Duration::from_secs(180);
+
+/// Creates a resource, retrying after a random 10 to 30 s while the API
+/// answers HTTP 456 (quota exceeded), for at most `limit` of waiting; then
+/// panics with the last error. All SDK pipelines share one test account with a
+/// limit on the number of stored example documents and translation memories,
+/// so overlapping runs can reach it briefly. Only errors after which nothing
+/// was created are retried. `clean_up` runs once, before the first retry.
+async fn retry_while_quota_exceeded<T, F, S>(
+    mut create: impl FnMut() -> F,
+    clean_up: impl Future<Output = ()>,
+    limit: Duration,
+    mut sleep: impl FnMut(Duration) -> S,
+) -> Result<T, deepl::Error>
+where
+    F: Future<Output = Result<T, deepl::Error>>,
+    S: Future<Output = ()>,
+{
+    let mut clean_up = Some(clean_up);
+    let (mut attempts, mut waited) = (0, Duration::ZERO);
+    loop {
+        attempts += 1;
+        let err = match create().await {
+            Err(e) if is_quota_exceeded(&e) => e,
+            other => return other,
+        };
+        let next = Duration::from_secs_f64(10.0 + 20.0 * fastrand::f64());
+        if waited + next > limit {
+            panic!(
+                "the API still reported the quota as exceeded after {attempts} attempts \
+                 over {} s: {err}",
+                waited.as_secs()
+            );
+        }
+        if let Some(clean_up) = clean_up.take() {
+            clean_up.await;
+        }
+        sleep(next).await;
+        waited += next;
+    }
+}
+
+/// HTTP 456, directly or as the cause of an import that created no job.
+fn is_quota_exceeded(err: &deepl::Error) -> bool {
+    match err {
+        deepl::Error::QuotaExceeded { .. } => true,
+        deepl::Error::ExampleDocumentJob {
+            job_id: None,
+            source,
+            ..
+        }
+        | deepl::Error::TranslationMemoryJob {
+            job_id: None,
+            source,
+            ..
+        } => matches!(**source, deepl::Error::QuotaExceeded { .. }),
+        _ => false,
+    }
+}
+
+/// Whether this suite left the resource behind: its name has the suite's
+/// prefix and it is older than an hour, so no running test still uses it.
+fn is_stale(name: &str, created: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
+    name.starts_with(NAME_PREFIX) && created.is_some_and(|t| now - t > TimeDelta::hours(1))
+}
+
+/// Best effort: deletes the example documents [`is_stale`] selects.
+async fn delete_stale_example_documents(client: &DeepLClient) {
+    let now = DateTime::<Utc>::from(std::time::SystemTime::now());
+    let mut stale = Vec::new();
+    for page in 0..20 {
+        match client
+            .list_example_documents()
+            .page(page)
+            .page_size(100)
+            .send()
+            .await
+        {
+            Ok(documents) if documents.is_empty() => break,
+            Ok(documents) => stale.extend(
+                documents
+                    .into_iter()
+                    .filter(|d| is_stale(&d.name, Some(d.creation_time), now))
+                    .map(|d| d.example_document_id),
+            ),
+            Err(e) => {
+                eprintln!("stale example document cleanup: listing failed: {e}");
+                break;
+            }
+        }
+    }
+    eprintln!("deleting {} stale example documents", stale.len());
+    for id in stale {
+        match client.delete_example_document(id).await {
+            Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+            Err(e) => eprintln!("stale example document cleanup failed: {e}"),
+        }
+    }
+}
+
+/// Best effort: deletes the translation memories [`is_stale`] selects.
+async fn delete_stale_translation_memories(client: &DeepLClient) {
+    let now = DateTime::<Utc>::from(std::time::SystemTime::now());
+    let mut stale = Vec::new();
+    for page in 0..20 {
+        match client
+            .list_translation_memories()
+            .page(page)
+            .page_size(100)
+            .send()
+            .await
+        {
+            Ok(memories) if memories.is_empty() => break,
+            Ok(memories) => stale.extend(
+                memories
+                    .into_iter()
+                    .filter(|m| is_stale(&m.name, m.creation_time, now))
+                    .map(|m| m.translation_memory_id),
+            ),
+            Err(e) => {
+                eprintln!("stale translation memory cleanup: listing failed: {e}");
+                break;
+            }
+        }
+    }
+    eprintln!("deleting {} stale translation memories", stale.len());
+    for id in stale {
+        match client.delete_translation_memory(id).await {
+            Ok(()) | Err(deepl::Error::NotFound { .. }) => {}
+            Err(e) => eprintln!("stale translation memory cleanup failed: {e}"),
+        }
+    }
+}
+
+/// Offline checks of the quota retry: a mock server answers, nothing waits.
+mod quota_retry {
+    use super::*;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// A client of a server that answers `status` to the first `times` usage
+    /// requests and 200 after that.
+    async fn server(status: u16, times: u64) -> (MockServer, DeepLClient) {
+        let server = MockServer::start().await;
+        Mock::given(path("/v2/usage"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({"message": "No"})),
+            )
+            .up_to_n_times(times)
+            .mount(&server)
+            .await;
+        Mock::given(path("/v2/usage"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"character_count": 1, "character_limit": 100}),
+                ),
+            )
+            .mount(&server)
+            .await;
+        let client = DeepLClient::builder("k")
+            .server_url(server.uri())
+            .build()
+            .unwrap();
+        (server, client)
+    }
+
+    async fn requests(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn retries_until_the_quota_is_available() {
+        let (server, client) = server(456, 3).await;
+        let (mut delays, mut clean_ups) = (Vec::new(), Vec::new());
+        let result = retry_while_quota_exceeded(
+            || client.get_usage(),
+            async { clean_ups.push(requests(&server).await) },
+            QUOTA_RETRY_LIMIT,
+            |d| {
+                delays.push(d);
+                std::future::ready(())
+            },
+        )
+        .await;
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(requests(&server).await, 4);
+        assert_eq!(clean_ups, [1], "one clean-up, before the first retry");
+        assert_eq!(delays.len(), 3);
+        assert!(delays
+            .iter()
+            .all(|d| (10.0..=30.0).contains(&d.as_secs_f64())));
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "still reported the quota as exceeded")]
+    async fn fails_when_the_quota_stays_exceeded() {
+        let (_server, client) = server(456, u64::MAX).await;
+        let mut waited = Duration::ZERO;
+        let _ = retry_while_quota_exceeded(
+            || client.get_usage(),
+            async {},
+            QUOTA_RETRY_LIMIT,
+            |d| {
+                waited += d;
+                assert!(waited <= QUOTA_RETRY_LIMIT, "waited {waited:?}");
+                std::future::ready(())
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_other_errors() {
+        let (server, client) = server(403, 1).await;
+        let mut cleaned = false;
+        let result = retry_while_quota_exceeded(
+            || client.get_usage(),
+            async { cleaned = true },
+            QUOTA_RETRY_LIMIT,
+            |_| async { panic!("must not wait") },
+        )
+        .await;
+        assert!(matches!(result, Err(deepl::Error::Authorization { .. })));
+        assert_eq!(requests(&server).await, 1);
+        assert!(!cleaned);
+    }
+
+    #[test]
+    fn only_old_resources_of_this_suite_are_stale() {
+        let now = DateTime::<Utc>::from(std::time::SystemTime::now());
+        let ago = |minutes| Some(now - TimeDelta::minutes(minutes));
+        let ours = "sdktest-rust-202612281054-abc123-exampleDocument";
+        assert!(is_stale(ours, ago(61), now));
+        assert!(!is_stale(ours, ago(59), now));
+        assert!(!is_stale(ours, None, now));
+        assert!(!is_stale(
+            "sdktest-java-202612281054-abc123-x",
+            ago(600),
+            now
+        ));
+        assert!(!is_stale("customer document", ago(600), now));
+    }
 }
 
 #[tokio::test]
@@ -450,12 +702,18 @@ async fn live_translation_memory_flow() {
     let outcome = tokio::spawn(async move {
         let input = files.join("example.tmx");
         std::fs::write(&input, EXAMPLE_TMX).unwrap();
-        let imported = c
-            .import_translation_memory_from_filepath(&input)
-            .display_name(&name)
-            .timeout(std::time::Duration::from_secs(300))
-            .send()
-            .await;
+        let imported = retry_while_quota_exceeded(
+            || {
+                c.import_translation_memory_from_filepath(&input)
+                    .display_name(&name)
+                    .timeout(Duration::from_secs(300))
+                    .send()
+            },
+            delete_stale_translation_memories(&c),
+            QUOTA_RETRY_LIMIT,
+            tokio::time::sleep,
+        )
+        .await;
         let job = match imported {
             Ok(job) => job,
             Err(deepl::Error::TranslationMemoryJob { job_id, source, .. }) => {
@@ -595,13 +853,19 @@ async fn live_example_document_flow() {
     let input = dir.join("newsletter.txt");
     let outcome = tokio::spawn(async move {
         std::fs::write(&input, EXAMPLE_DOCUMENT_TEXT).unwrap();
-        let imported = c
-            .import_example_document_from_filepath(&input)
-            .display_name(&name)
-            .content_type("text/plain")
-            .timeout(std::time::Duration::from_secs(300))
-            .send()
-            .await;
+        let imported = retry_while_quota_exceeded(
+            || {
+                c.import_example_document_from_filepath(&input)
+                    .display_name(&name)
+                    .content_type("text/plain")
+                    .timeout(Duration::from_secs(300))
+                    .send()
+            },
+            delete_stale_example_documents(&c),
+            QUOTA_RETRY_LIMIT,
+            tokio::time::sleep,
+        )
+        .await;
         let job = match imported {
             Ok(job) => job,
             Err(deepl::Error::ExampleDocumentJob { job_id, source, .. }) => {

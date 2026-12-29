@@ -196,9 +196,12 @@ test_offline_manual:
     - if: $CI_PIPELINE_SOURCE != "schedule"
 
 # Every endpoint once against the real API; no retry, as a retry repeats every request.
+# The timeout leaves room for imports that wait up to 3 minutes for the shared
+# account's quota of stored items.
 .test_real_api_base:
   stage: test
   extends: .test
+  timeout: 30m
   script:
     - cargo test --test live
 
